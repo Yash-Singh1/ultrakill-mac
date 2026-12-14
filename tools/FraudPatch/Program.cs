@@ -128,6 +128,37 @@ if(args.Contains("--portal-visibility-cache"))
         Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldflda,prepass),Instruction.Create(OpCodes.Call,length),Instruction.Create(OpCodes.Call,size),Instruction.Create(OpCodes.Mul),Instruction.Create(OpCodes.Call,begin)};
     cacheBeginInstructionCount=injected.Length;
     var il=render.Body.GetILProcessor(); foreach(var instruction in injected)il.InsertBefore(anchor,instruction);
+    // Keep globals and camera registration even when both decal draws are empty.
+    // Skip only the scratch clear, draw and composite for each eligible effect.
+    var code = render.Body.Instructions;
+    var blood = render.Body.Variables.Single(v => v.VariableType.FullName == "BloodsplatterManager");
+    var optimization = new TypeReference("ULTRAKILL.MacPort", "PortalOptimization", module, helper.Scope);
+    Instruction AfterComposite(string material)
+    {
+        var field = code.Single(i => i.Operand is FieldReference f && f.Name == material);
+        return code.Skip(code.IndexOf(field)).First(i => i.Operand is MethodReference m && m.Name == "DrawMesh").Next;
+    }
+    var bloodStart = code.Single(i => i.Operand is MethodReference m && m.Name == "SetGlobalInteger").Next;
+    var gasStart = AfterComposite("bloodCompositeMaterial");
+    var attach = AfterComposite("gasolineCompositeMaterial");
+    bool ScratchTarget(Instruction start) => start.OpCode == OpCodes.Ldarg_0
+        && start.Next.Operand is FieldReference cb && cb.Name == "bloodOilCB"
+        && code.Skip(code.IndexOf(start)).Take(6).Any(i => i.Operand is FieldReference f && f.Name == "reusableBufferB");
+    if (!ScratchTarget(bloodStart) || !ScratchTarget(gasStart) ||
+        attach.Next.Operand is not FieldReference camera || camera.Name != "portalCam")
+        throw new Exception("Unexpected portal decal command order.");
+    Instruction Guard(Instruction start, Instruction end, string name)
+    {
+        var test = new MethodReference(name, module.TypeSystem.Boolean, optimization) { HasThis = false };
+        test.Parameters.Add(new ParameterDefinition(blood.VariableType));
+        var load = Instruction.Create(OpCodes.Ldloc, blood);
+        il.InsertBefore(start, load);
+        il.InsertBefore(start, Instruction.Create(OpCodes.Call, test));
+        il.InsertBefore(start, Instruction.Create(OpCodes.Brtrue, end));
+        return load;
+    }
+    var gasGuard = Guard(gasStart, attach, "SkipPortalGas");
+    Guard(bloodStart, gasGuard, "SkipPortalBlood");
     var opcodes=typeof(OpCodes).GetFields().Select(f=>f.GetValue(null)).OfType<OpCode>().ToDictionary(o=>o.Name);
     foreach(var instruction in render.Body.Instructions)if(instruction.OpCode.OperandType==OperandType.ShortInlineBrTarget)instruction.OpCode=opcodes[instruction.OpCode.Name[..^2]];
 }
@@ -139,6 +170,24 @@ foreach (var method in checkMethods)
 {
     if(args.Contains("--portal-visibility-cache") && method.DeclaringType.FullName=="ULTRAKILL.Portal.PortalRenderV2" && method.Name=="Render")
     {
+        var code = method.Body.Instructions;
+        Instruction Guard(string name) => code.Single(i => i.Operand is MethodReference m
+            && m.DeclaringType.Name == "PortalOptimization" && m.Name == name);
+        var gas = Guard("SkipPortalGas");
+        var blood = Guard("SkipPortalBlood");
+        if (blood.Next.Operand != gas.Previous || gas.Next.Operand is not Instruction attach ||
+            attach.Previous.Operand is not MethodReference draw || draw.Name != "DrawMesh" ||
+            attach.Next.Operand is not FieldReference camera || camera.Name != "portalCam")
+            throw new Exception("Portal decal guards have invalid branch targets.");
+        foreach (var guard in new[] { blood, gas })
+        {
+            if (guard.Previous.OpCode != OpCodes.Ldloc || guard.Previous.Operand is not VariableDefinition manager ||
+                manager.VariableType.Name != "BloodsplatterManager" || guard.Next.OpCode != OpCodes.Brtrue)
+                throw new Exception("Invalid portal decal guard.");
+            code.Remove(guard.Previous);
+            code.Remove(guard.Next);
+            code.Remove(guard);
+        }
         var end=method.Body.Instructions.Single(i=>i.Operand is MethodReference r && r.DeclaringType.Name=="PortalVisibilityCache" && r.Name=="Begin");
         var block=new List<Instruction>(); var cursor=end;
         for(int n=0;n<cacheBeginInstructionCount;n++) { block.Add(cursor); cursor=cursor.Previous; }

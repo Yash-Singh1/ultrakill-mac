@@ -120,6 +120,74 @@ class Boundaries(unittest.TestCase):
             output=root/'existing.app';output.mkdir();(output/'kept').write_text('keep')
             with self.assertRaisesRegex(ValueError,'already exists'):w.convert(source,output)
             self.assertEqual((output/'kept').read_text(),'keep')
+    def test_steam_only_allows_one_new_app_beside_the_exe(self):
+        with tempfile.TemporaryDirectory() as t:
+            source,data,payload,profile=self.supported_source(pathlib.Path(t))
+            output=source/'ULTRAKILL.app'
+            with self.assertRaisesRegex(ValueError,'beside'):w.convert(source,output,steam_install=True)
+            (source/'ULTRAKILL.exe').touch()
+            with self.assertRaisesRegex(ValueError,'outside'):w.convert(source,output)
+            for invalid in [data/'ULTRAKILL.app',source/'other.app',source.parent/'ULTRAKILL.app']:
+                with self.assertRaisesRegex(ValueError,'beside'):w.convert(source,invalid,steam_install=True)
+            output.mkdir()
+            with self.assertRaisesRegex(ValueError,'already exists'):w.convert(source,output,steam_install=True)
+            output.rmdir()
+            output.symlink_to(data)
+            with self.assertRaisesRegex(ValueError,'symbolic link'):w.convert(source,output,steam_install=True)
+    def test_steam_reconvert_preserves_app_on_rejection(self):
+        import plistlib, uuid
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as t:
+            source,data,payload,profile=self.supported_source(pathlib.Path(t))
+            (source/'ULTRAKILL.exe').touch()
+            app=source/'ULTRAKILL.app'
+            contents=app/'Contents'
+            resources=contents/'Resources'
+            seed=resources/'ProfileSeed/Saves'
+            seed.mkdir(parents=True)
+            (seed/'slot').write_bytes(b'keep')
+            ident=str(uuid.uuid4())
+            (resources/'converter-profile.json').write_text(json.dumps({'profile_id':ident}))
+            (contents/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'local.ultrakill.converted.'+ident}))
+            before=app.stat().st_ino
+            (data/'Managed/Assembly-CSharp.dll').write_bytes(b'unsupported update')
+            def rebuild(**options):
+                w.convert(source,app,payload=payload,steam_install=True,reconvert_profile=ident,**options)
+            with self.assertRaisesRegex(ValueError,'not supported'):rebuild()
+            with self.assertRaisesRegex(ValueError,'existing Mac profile'):rebuild(import_saves=True)
+            with self.assertRaisesRegex(ValueError,'linked save profile'):w.installed_profile(app,str(uuid.uuid4()))
+            with patch.object(w.subprocess,'check_output',return_value=str(contents/'MacOS/UnityPlayer')+'\n'):
+                with self.assertRaisesRegex(ValueError,'Quit ULTRAKILL'):rebuild()
+            self.assertEqual(before,app.stat().st_ino)
+            self.assertEqual((seed/'slot').read_bytes(),b'keep')
+            self.assertFalse(list(source.glob('.ultrakill-convert-*')))
+
+    def test_steam_swap_requires_existing_destination(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=pathlib.Path(t)
+            candidate=root/'staged.app';candidate.mkdir()
+            app=root/'ULTRAKILL.app'
+            with self.assertRaises(OSError):w.publish(candidate,app,swap=True)
+            app.mkdir()
+            (app/'old').touch()
+            (candidate/'new').touch()
+            w.publish(candidate,app,swap=True)
+            self.assertTrue((app/'new').exists())
+            self.assertTrue((candidate/'old').exists())
+
+    def test_default_and_opt_in_unity_players(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as t:
+            root=pathlib.Path(t)
+            source,data,payload,profile=self.supported_source(root)
+            profile['shader_files']={}
+            (payload/'manifest.json').write_text(json.dumps({'profiles':[profile]}))
+            for options,name in [({},'release.app'),({'development':True},'template.app')]:
+                with patch.object(w,'clone',side_effect=RuntimeError('stop after selection')) as clone:
+                    with self.assertRaisesRegex(RuntimeError,'stop after selection'):
+                        w.convert(source,root/'ULTRAKILL.app',payload=payload,**options)
+                    self.assertEqual(clone.call_args.args[0],payload/name)
+
     def test_sigterm_cleans_partial_build(self):
         with tempfile.TemporaryDirectory() as t:
             root=pathlib.Path(t);source=root/'game';managed=source/'ULTRAKILL_Data/Managed';managed.mkdir(parents=True)

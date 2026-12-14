@@ -8,6 +8,35 @@ namespace ULTRAKILL.MacPort
     {
         public static bool Installed { get; private set; }
         public static string Caption => "Portal optimization enabled";
+#if FRAUD_TEST_TOOLS
+        internal static bool CompareOriginalPasses;
+        internal static int SkippedGas, SkippedBlood;
+#endif
+        // The CPU path draws a mesh for blood and never writes gasoline.
+        // Both composite shaders discard every pixel of a freshly cleared target.
+        public static bool SkipPortalGas(BloodsplatterManager manager)
+        {
+#if FRAUD_TEST_TOOLS
+            if (CompareOriginalPasses) return false;
+#endif
+            if (manager.usedComputeShadersAtStart) return false;
+#if FRAUD_TEST_TOOLS
+            SkippedGas++;
+#endif
+            return true;
+        }
+        public static bool SkipPortalBlood(BloodsplatterManager manager)
+        {
+#if FRAUD_TEST_TOOLS
+            if (CompareOriginalPasses) return false;
+#endif
+            if (manager.usedComputeShadersAtStart || !manager.totalStainMesh || manager.totalStainMesh.vertexCount != 0)
+                return false;
+#if FRAUD_TEST_TOOLS
+            SkippedBlood++;
+#endif
+            return true;
+        }
         public static void Install(GameObject root)
         {
 #if !PORTAL_OPTIMIZATION

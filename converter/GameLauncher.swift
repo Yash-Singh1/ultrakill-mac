@@ -49,7 +49,22 @@ do {
     let sandbox = "(version 1)\n(allow default)\n" + (source.isEmpty ? "" : "(deny file-write* (subpath \"\(escaped)\"))\n")
     let policy = profile.appendingPathComponent("source-protection.sb")
     try sandbox.write(to:policy,atomically:true,encoding:.utf8)
-    var arguments = ["/usr/bin/sandbox-exec","-f",policy.path,contents.appendingPathComponent("MacOS/UnityPlayer").path,"-force-metal"]
+    var arguments = ["/usr/bin/sandbox-exec","-f",policy.path]
+    // Steam stages its renderer for native launch scripts. Pass it to the
+    // final player after sandbox-exec, which clears loader settings on entry.
+    // Respect per-game opt-out and never load arbitrary launch-option paths.
+    let steam = ProcessInfo.processInfo.environment
+    let renderer = fm.homeDirectoryForCurrentUser.appendingPathComponent(
+        "Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/gameoverlayrenderer.dylib")
+    let staged = steam["STEAM_DYLD_INSERT_LIBRARIES"]?.split(separator:":") ?? []
+    let overlay = steam["SteamAppId"] == "1229490" && fm.isReadableFile(atPath:renderer.path)
+        && staged.contains { path in
+            path.hasPrefix("/") && URL(fileURLWithPath:String(path)).resolvingSymlinksInPath() == renderer.resolvingSymlinksInPath()
+        }
+    if overlay {
+        arguments += ["/usr/bin/env","DYLD_INSERT_LIBRARIES="+renderer.path]
+    }
+    arguments += [contents.appendingPathComponent("MacOS/UnityPlayer").path,"-force-metal"]
     let userArgs=Array(CommandLine.arguments.dropFirst())
     if !userArgs.contains("-logFile") { arguments += ["-logFile",logs.appendingPathComponent("Player.log").path] }
     if let bytes=try? Data(contentsOf:profile.appendingPathComponent("Preferences/LocalPrefs.json")), let prefs=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any] {
@@ -60,7 +75,10 @@ do {
     chdir(profile.path)
     let log=open(logs.appendingPathComponent("launcher.log").path,O_CREAT|O_WRONLY|O_TRUNC,0o600)
     if log>=0 {dup2(log,STDOUT_FILENO);dup2(log,STDERR_FILENO);close(log)}
+    if steam["SteamAppId"] == "1229490" {
+        fputs(overlay ? "Steam overlay renderer requested.\n" : "Steam overlay renderer not staged by the client.\n",stderr)
+    }
     let pointers=arguments.map { strdup($0) } + [nil]
-    pointers.withUnsafeBufferPointer { execv(arguments[0],$0.baseAddress!) }
+    _ = pointers.withUnsafeBufferPointer { execv(arguments[0],$0.baseAddress!) }
     fail("Could not execute the Unity player: \(String(cString:strerror(errno)))")
 } catch { fail(error.localizedDescription) }

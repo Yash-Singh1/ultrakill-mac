@@ -92,14 +92,40 @@ def patched_bytes(old, spec, payload):
     if hashlib.sha256(result).hexdigest() != spec['after']: raise ValueError('Patch output checksum failed.')
     return result
 
-def publish(source, destination):
-    # RENAME_EXCL atomically rejects a destination created while conversion ran.
+def publish(source, destination, *, swap=False):
+    # RENAME_EXCL for new installations. RENAME_SWAP leaves the old bundle
+    # in the staging area until the verified replacement is in place.
     libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
     fn = libc.renamex_np
     fn.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
-    if fn(os.fsencode(source), os.fsencode(destination), 4):
+    if fn(os.fsencode(source), os.fsencode(destination), 2 if swap else 4):
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), str(destination))
+
+def installed_profile(app, expected):
+    if app.is_symlink() or not app.is_dir():
+        raise ValueError('The installed Mac app is missing or has moved.')
+    contents = app/'Contents'
+    resources = contents/'Resources'
+    seed = resources/'ProfileSeed'
+    info = contents/'Info.plist'
+    config = resources/'converter-profile.json'
+    if any(p.is_symlink() for p in (contents, resources, info, config, seed)) or not seed.is_dir():
+        raise ValueError('The installed Mac app has an unexpected layout.')
+    profile = json.loads(config.read_text())
+    if (str(uuid.UUID(expected)) != expected.lower() or profile.get('profile_id') != expected
+            or plistlib.loads(info.read_bytes()).get('CFBundleIdentifier') != 'local.ultrakill.converted.'+expected):
+        raise ValueError('The installed Mac app no longer matches the linked save profile.')
+    if any(p.is_symlink() for p in seed.rglob('*')):
+        raise ValueError('The original profile contains a symbolic link.')
+    # Check again at publication in case the game opened during conversion.
+    processes = subprocess.check_output(['/bin/ps', '-axo', 'comm='], text=True, errors='replace')
+    binaries = (contents/'MacOS').resolve()
+    if any(Path(line.strip()).parent.resolve() == binaries for line in processes.splitlines()
+           if line.strip().endswith(('/UnityPlayer','/ULTRAKILL'))):
+        raise ValueError('Quit ULTRAKILL before reconverting.')
+    stat = app.stat()
+    return (stat.st_dev, stat.st_ino, stat.st_mtime_ns), profile
 
 def install_chess_engine(data, profile, payload):
     spec = profile.get('chess_engine')
@@ -129,14 +155,24 @@ def architectures(path):
     cpus={0x0100000c:'arm64',0x01000007:'x86_64'}
     return {cpus.get(struct.unpack_from(endian+'I',header,8+i*stride)[0],'unknown') for i in range(count)}
 
-def convert(source, output, import_saves=False, payload=PAYLOAD):
+def convert(source, output, import_saves=False, payload=PAYLOAD, *, steam_install=False, reconvert_profile=None, development=False):
     source = source_root(source)
     requested = Path(output).expanduser().absolute()
     if requested.is_symlink(): raise ValueError('The output already exists as a symbolic link. Choose a new app path.')
     output = requested.parent.resolve()/requested.name
     if output.suffix.lower() != '.app': raise ValueError('The output filename must end in .app.')
-    if output.is_relative_to(source) or source.is_relative_to(output): raise ValueError('Choose an output outside the original game directory.')
-    if output.exists() or output.is_symlink(): raise ValueError('The output already exists. Choose a new output folder or app name.')
+    if steam_install:
+        # Only the managed bundle may be published alongside Steam's Windows files.
+        if output != source/'ULTRAKILL.app' or not (source/'ULTRAKILL.exe').is_file():
+            raise ValueError('Steam setup requires ULTRAKILL.app beside ULTRAKILL.exe.')
+    elif output.is_relative_to(source) or source.is_relative_to(output):
+        raise ValueError('Choose an output outside the original game directory.')
+    if reconvert_profile is not None:
+        if not steam_install or import_saves:
+            raise ValueError('Reconversion requires a managed Steam app and its existing Mac profile.')
+        previous, old_config = installed_profile(output, reconvert_profile)
+    elif output.exists() or output.is_symlink():
+        raise ValueError('The output already exists. Choose a new output folder or app name.')
     emit(1, 'Recognizing the Windows build')
     profile = validate(source, payload)
     emit(13, 'Input verified', build=profile['name'])
@@ -151,16 +187,20 @@ def convert(source, output, import_saves=False, payload=PAYLOAD):
         clone_supported=clonefile(os.fsencode(source/'ULTRAKILL_Data/Managed/UnityEngine.CoreModule.dll'),os.fsencode(Path(probe)/'probe'),0)==0
     written_files = profile['shader_files'] if clone_supported else profile['files']
     seed_names=['Cybergrind','Palettes']+(['Saves'] if import_saves else [])
-    seed_bytes=sum(p.stat().st_size for name in seed_names if (source/name).is_dir() for p in (source/name).rglob('*') if p.is_file())
+    if reconvert_profile:
+        original_seed = output/'Contents/Resources/ProfileSeed'
+        seed_bytes = sum(p.stat().st_size for p in original_seed.rglob('*') if p.is_file())
+    else:
+        seed_bytes=sum(p.stat().st_size for name in seed_names if (source/name).is_dir() for p in (source/name).rglob('*') if p.is_file())
     required = sum((source/'ULTRAKILL_Data'/name).stat().st_size for name in written_files if not discarded_input_file(name)) + 300*1024*1024 + seed_bytes
     if shutil.disk_usage(ancestor).free < required:
         raise ValueError(f'Conversion needs at least {required/(1024**3):.1f} GB free at the output location, including room for rewritten assets.')
-    output.parent.mkdir(parents=True, exist_ok=True)
+    if not steam_install: output.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix='.ultrakill-convert-', dir=output.parent))
     try:
         app = work/output.name
         emit(15, 'Copying the universal Mac runtime')
-        clone(payload/'template.app', app)
+        clone(payload/('template.app' if development else 'release.app'), app)
         contents = app/'Contents'; data = contents/'Resources/Data'
         emit(20, 'Copying game assets')
         copy_game_data(source/'ULTRAKILL_Data', data, profile)
@@ -218,20 +258,26 @@ def convert(source, output, import_saves=False, payload=PAYLOAD):
             if checks: raise ValueError('A shader is missing from the saved bundle: '+filename)
             del verified; gc.collect()
             emit(36+48*(i+1)/len(shaders),'Applying verified Metal shaders', detail=filename)
-        emit(86, 'Preparing an isolated Mac save profile')
-        profile_id = str(uuid.uuid4())
+        emit(86, 'Keeping the existing Mac save profile' if reconvert_profile else 'Preparing an isolated Mac save profile')
+        profile_id = reconvert_profile or str(uuid.uuid4())
+        if reconvert_profile:
+            import_saves = old_config.get('imported_windows_saves', False)
         config = {'profile_id':profile_id, 'source':str(source), 'build':profile['name'], 'imported_windows_saves':import_saves}
         (contents/'Resources/converter-profile.json').write_text(json.dumps(config,indent=2)+'\n')
-        seed = contents/'Resources/ProfileSeed'; seed.mkdir()
-        for name in ['Cybergrind','Palettes'] + (['Saves'] if import_saves else []):
-            original = source/name
-            if original.is_dir():
-                # Only regular files, never follow links outside the chosen input.
-                for p in original.rglob('*'):
-                    if p.is_symlink(): raise ValueError('Save/custom content contains a symlink: '+str(p))
-                shutil.copytree(original,seed/name)
-        for name in ['Saves','Preferences','Mods']: (seed/name).mkdir(exist_ok=True)
-        (seed/'Preferences/Prefs.json').write_text(json.dumps({'discordIntegration':False,'levelLeaderboards':True,'fullscreen':False,'vSync':True,'frameRateLimit':1,'disabledComputeShaders':True}))
+        seed = contents/'Resources/ProfileSeed'
+        if reconvert_profile:
+            # The launcher may not have initialized this profile yet.
+            clone(original_seed, seed)
+        else:
+            seed.mkdir()
+            for name in seed_names:
+                original = source/name
+                if original.is_dir():
+                    if original.is_symlink() or any(p.is_symlink() for p in original.rglob('*')):
+                        raise ValueError('Save/custom content contains a symlink: '+name)
+                    shutil.copytree(original,seed/name)
+            for name in ['Saves','Preferences','Mods']: (seed/name).mkdir(exist_ok=True)
+            (seed/'Preferences/Prefs.json').write_text(json.dumps({'discordIntegration':False,'levelLeaderboards':True,'fullscreen':False,'vSync':True,'frameRateLimit':1,'disabledComputeShaders':True}))
         info_path = contents/'Info.plist'; info = plistlib.loads(info_path.read_bytes())
         info['CFBundleExecutable'] = 'ULTRAKILL'
         info['CFBundleIdentifier'] = 'local.ultrakill.converted.'+profile_id
@@ -239,7 +285,7 @@ def convert(source, output, import_saves=False, payload=PAYLOAD):
         info_path.write_bytes(plistlib.dumps(info))
         shutil.copy2(payload/'GameLauncher',contents/'MacOS/ULTRAKILL')
         (contents/'MacOS/ULTRAKILL').chmod(0o755)
-        report = dict(config, unity_version='2022.3.29f1', architectures=['arm64','x86_64'], minimum_macos='11.0', shaders_converted=converted_count, input_verified=True, patch_pack_version=1, portal_visibility_cache=profile.get('portal_visibility_cache',False), native_chess_engine=bool(profile.get('chess_engine')))
+        report = dict(config, unity_version='2022.3.29f1', development_build=development, architectures=['arm64','x86_64'], minimum_macos='11.0', shaders_converted=converted_count, input_verified=True, patch_pack_version=1, portal_visibility_cache=profile.get('portal_visibility_cache',False), native_chess_engine=bool(profile.get('chess_engine')))
         (contents/'Resources/conversion-report.json').write_text(json.dumps(report,indent=2)+'\n')
         emit(93, 'Signing the app bundle')
         subprocess.run(['/usr/bin/codesign','--force','--deep','--sign','-',str(app)], check=True, stdout=sys.stderr)
@@ -248,7 +294,12 @@ def convert(source, output, import_saves=False, payload=PAYLOAD):
             if architectures(app/rel) != {'arm64','x86_64'}:
                 raise ValueError('A native library is not universal: '+rel)
         emit(98, 'Saving the finished app')
-        publish(app,output)
+        if reconvert_profile:
+            if installed_profile(output, reconvert_profile) != (previous, old_config):
+                raise ValueError('The Mac app changed during conversion. Try again.')
+            # Finish the atomic exchange and cleanup if Cancel races with publication.
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        publish(app,output,swap=bool(reconvert_profile))
         print(json.dumps(dict(event='complete',progress=100,message='Conversion complete',app=str(output),report=report)),flush=True)
         return output
     finally:
@@ -258,6 +309,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--source',type=Path,required=True);p.add_argument('--output',type=Path)
     p.add_argument('--import-saves',action='store_true');p.add_argument('--inspect',action='store_true')
+    p.add_argument('--steam-install', action='store_true')
+    p.add_argument('--development',action='store_true',help='Use the Unity development player and its in-game error console.')
+    p.add_argument('--reconvert-profile')
     p.add_argument('--payload',type=Path,default=PAYLOAD)
     a=p.parse_args()
     def cancelled(*_): raise KeyboardInterrupt()
@@ -268,7 +322,7 @@ def main():
             print(json.dumps(dict(event='inspection',build=profile['name'],supported=True)),flush=True)
         else:
             if a.output is None: p.error('--output is required for conversion')
-            convert(a.source,a.output,a.import_saves,a.payload)
+            convert(a.source,a.output,a.import_saves,a.payload,steam_install=a.steam_install,reconvert_profile=a.reconvert_profile,development=a.development)
     except KeyboardInterrupt:
         print(json.dumps(dict(event='cancelled',message='Conversion cancelled. Partial output removed.')),flush=True);return 130
     except Exception as e:

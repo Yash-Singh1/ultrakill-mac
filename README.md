@@ -10,13 +10,31 @@ Chess uses a universal Stockfish executable built from the source included in th
 
 ## Converter
 
-A locally packaged `ULTRAKILL Converter.app` accepts a game directory, `ULTRAKILL_Data`, Steam library, or DepotDownloader version directory. Choose an input and output folder, then click Convert. Double-click the resulting `ULTRAKILL.app` to play.
+A locally packaged `ULTRAKILL Converter.app` accepts a game directory, `ULTRAKILL_Data`, Steam library, or DepotDownloader version directory. For a standalone copy, select **Standalone app**, choose the game and output folders, then click **Convert**. Double-click the resulting `ULTRAKILL.app` to play.
 
-The verified patch pack supports the original Windows build used during development and Steam depot 1229491, manifest 22957324. It checks the required game code and assets and rejects unsupported versions, missing required files, or modified required files. Extra files and directories, including `.DS_Store`, backups, and mods, are ignored and never copied into the app. Windows files under `ULTRAKILL_Data/Plugins` are discarded and replaced by the native payload, so changes or missing files there do not block conversion. Required files and their directories may not be symlinks; links in ignored extras are not followed. Future game updates need a new verified patch pack.
+The verified patch pack supports the original Windows build used during development and Steam build 22957324 (depot 1229491, manifest 478022536369056752). It checks the required game code and assets and rejects unsupported versions, missing required files, or modified required files. Extra files and directories, including `.DS_Store`, backups, and mods, are ignored and never copied into the app. Windows files under `ULTRAKILL_Data/Plugins` are discarded and replaced by the native payload, so changes or missing files there do not block conversion. Required files and their directories may not be symlinks; links in ignored extras are not followed. Updates that change required files need a new verified patch pack.
 
-The optional save import copies Windows saves into a new Mac profile without importing Windows graphics settings. Each output uses `~/Library/Application Support/ULTRAKILL Mac/<profile ID>/`. Moving an app preserves its profile; converting again creates a new one. Conversion never overwrites an existing output app or source files.
+**Enable Unity development mode** starts unchecked for both Steam and standalone conversions. Leave it off for Unity's release player. Check it for the development watermark, automatic error display, and additional profiling data. For an existing Steam installation, quit the game and click **Reconvert** to apply the setting. The FPS counter and player log still work in release builds. ULTRAKILL's own console can still list errors.
+
+The optional save import copies Windows saves into a new Mac profile without importing Windows graphics settings. Each output uses `~/Library/Application Support/ULTRAKILL Mac/<profile ID>/`. Moving an app preserves its profile. Each new standalone conversion creates a separate profile and requires an unused output path.
 
 The packaged converter includes its native workers and runtime dependencies and works offline. It does not launch the game. Converter logs go to `~/Library/Logs/ULTRAKILL Converter/`; game logs and frame diagnostics go into the output's profile. The prebuilt converter and its generated payload are excluded from this repository.
+
+## Play through Steam with NotProton
+
+1. With [NotProton](https://github.com/NotProtonNot/NotProton) enabled, click **Install** on ULTRAKILL in Steam. Wait for the download to finish.
+2. Open **ULTRAKILL Converter** and click **Set Up Steam**. The converter finds ULTRAKILL in your Steam libraries, including external drives. If the download finished after you opened the converter, select **Steam** and click **Check Again**.
+3. Quit and reopen Steam. In ULTRAKILL's **Properties > Compatibility**, check **Force the use of a specific Steam Play compatibility tool** and select **ULTRAKILL (native macOS)**. Click **Play**.
+
+Opening the converter leaves Steam unchanged. **Set Up Steam** builds `ULTRAKILL.app` beside `ULTRAKILL.exe` in the game's Steam library. The temporary build stays on that volume too. The launcher follows Steam's install path if you move the game and its Mac app to another library. Only **Standalone app** asks for an output folder.
+
+If an earlier converter set up the game in Application Support, quit the game and choose **Move to Steam Library**. This moves the linked app and retains its profile ID. Saves and preferences stay in `~/Library/Application Support/ULTRAKILL Mac/<profile ID>/`. The converter leaves manually linked apps in place.
+
+Steam launches the converted app with its own Mac profile. Keep the Windows game installed in Steam. Steam updates that copy separately. If you already converted the game or moved the app, choose **ULTRAKILL Converter > Manage Steam Tool** from the menu bar and select the app to link it without converting again. The launcher forwards the overlay renderer when Steam supplies it. Steam Cloud sync for the Mac profile and the visible overlay are unverified.
+
+After a game or converter update, let Steam finish downloading and quit ULTRAKILL. Open the converter, select **Steam**, and click **Reconvert**. The converter checks the Windows files, builds and verifies a replacement, then swaps it into the Steam library. It keeps your Mac saves, settings, and original save import. If the new build is unsupported, the current app stays in place. Retry with a converter that supports the update. **Reconvert** applies only to the app managed by Steam setup. Manually linked apps stay untouched.
+
+To remove the tool, clear the forced compatibility setting for ULTRAKILL, choose **Manage Steam tool > Remove tool** in the converter, then restart Steam. This keeps the app and saves. Steam loads the tool from `~/Library/Application Support/Steam/compatibilitytools.d/ultrakill_native/`. Check `last-error.log` there if the launcher fails.
 
 ## Build
 
@@ -43,9 +61,11 @@ Once the local dependencies are ready, build from an installation or depot:
 
 The bundler prepares a separate candidate, converts shaders, patches copies of assemblies, compiles native Burst routines, and combines the ARM64 and Intel runtimes. `--steam-api /path/to/libsteam_api.dylib` supplies a different compatible universal Steam library. `--install` installs the candidate after the game closes and keeps the previous app in `backups/`. Saves and preferences remain in the local `user-data/` profile.
 
-To package the converter, first prepare a verified local app and shader caches. Then run:
+To package the converter, first prepare a verified local development app and shader caches. Extract Unity's universal release player from the matching Mac Mono module before packaging.
 
 ```sh
+.venv/bin/python tools/extract_runtime.py downloads/UnitySetup-Mac-Mono-2022.3.29f1.exe runtime \
+  --filter 'Variations/macos_x64arm64_player_nondevelopment_mono/UnityPlayer.app/Contents/(Frameworks/[^/]+\.dylib|MacOS/UnityPlayer)$'
 .venv/bin/python converter/prepare_payload.py
 .venv/bin/python converter/package.py
 ```
@@ -54,7 +74,7 @@ Preparation currently expects both development inputs at `../ULTRAKILL` and `../
 
 ## Port changes and checks
 
-The port repairs Metal buffer bindings, texture dimension queries, fixed samplers, and portal clipping outputs. It replaces Windows engine memory-layout accesses, caches blood decal geometry, enables native Burst routines, and guards blood cleanup after buffer disposal. It disables native graphics jobs because captures showed long rendering-job waits. Portal visibility caching is enabled by default for the current Steam depot renderer. The older supported Windows build retains its original managed portal renderer. Identical visibility inputs reuse the last GPU mask; camera or portal changes refresh it. Room images and effects still render every frame. Compute shader effects remain disabled. Steam initialization and read-only stats callbacks passed on both architectures; overlay and cloud synchronization remain untested.
+The port repairs Metal buffer bindings, texture dimension queries, fixed samplers, and portal clipping outputs. It replaces Windows engine memory-layout accesses, caches blood decal geometry, enables native Burst routines, and guards blood cleanup after buffer disposal. It disables native graphics jobs because captures showed long rendering-job waits. Portal visibility caching is enabled by default for the current Steam depot renderer. The older supported Windows build retains its original managed portal renderer. Identical visibility inputs reuse the last GPU mask. Camera or portal changes refresh it. Portal cameras still render the rooms every frame. On the CPU rendering path, the depot build skips the unused gasoline pass and skips the blood pass only when the stain mesh has zero vertices. Compute shader effects remain disabled. Steam initialization and read-only stats callbacks passed on both architectures.
 
 The FPS display toggles with F7. Frame diagnostics record CPU and frame-time summaries, portal camera passes, rendering resolution, and asynchronous CPU/GPU timings in Fraud. Shader checks use windowless Metal fixtures. Controlled blood workloads and isolated Burst routines improved, but those measurements do not establish performance throughout the campaign. Fraud benchmarks reject blank render targets and require a rendered image before reporting timings.
 
@@ -64,6 +84,13 @@ python3 tools/audit_publish.py
 ```
 
 A local Fraud fixture records the player and camera pose plus the room hierarchy in a JSON file and a binary sidecar for internal rendering tests. It is not included in the gameplay test bundle. Fixtures, copied saves, benchmark apps, and rendered images stay excluded from Git.
+
+To test the Steam launcher with an existing converted app, sign in to Steam and run the command below. It simulates Steam's Play command in a temporary library, starts a muted offscreen player with an isolated profile, and checks for a read-only Steamworks stats callback. It leaves the Steam compatibility selection alone.
+
+```sh
+.venv/bin/python converter/verify_game.py "/path/to/ULTRAKILL.app" --render --tag steam-tool \
+  --steam-tool "ULTRAKILL Converter.app/Contents/MacOS/ULTRAKILLSteamTool"
+```
 
 The publication audit checks the index and all reachable commits for excluded files, binary content, and unexpected paths. Local test launches through `tools/run.py` support muted, isolated profiles and offscreen rendering.
 

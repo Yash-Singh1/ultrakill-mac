@@ -266,6 +266,11 @@ namespace ULTRAKILL.MacPort
         {
             var manager=MonoSingleton<ULTRAKILL.Portal.PortalManagerV2>.Instance;
             var post=MonoSingleton<PostProcessV2_Handler>.Instance;
+            if (Environment.GetEnvironmentVariable("ULTRAKILL_MAC_FRAUD_DECAL_CHECK") == "1")
+            {
+                CheckPortalDecals(manager, post);
+                return;
+            }
             if(Environment.GetEnvironmentVariable("ULTRAKILL_MAC_FRAUD_CACHE_CHECK")=="1")
             {
                 CheckCacheInvalidation(manager,post); return;
@@ -302,6 +307,65 @@ namespace ULTRAKILL.MacPort
                 Array.Sort(costs); double sum=0;foreach(double cost in costs)sum+=cost;
                 UnityEngine.Debug.Log("[MacFraudBench] IMMEDIATE phase="+step+" viewport="+PortalViewport.Enabled+" workers="+workers[step]+" queries="+queries[step]+" cache="+visibilityCaches[step]+" cache_hits="+PortalVisibilityCache.Hits+" cache_misses="+PortalVisibilityCache.Misses+" flush="+flushes[step]+" mesh_hits="+PortalMeshCache.Hits+" mesh_misses="+PortalMeshCache.Misses+" mean_ms="+(sum/costs.Length).ToString("F4",CultureInfo.InvariantCulture)+" completed_ms="+completedMs.ToString("F4",CultureInfo.InvariantCulture)+" p95_ms="+costs[76].ToString("F4",CultureInfo.InvariantCulture)+" wait_ms="+(JobTuning.PortalWaitTicks*1000.0/Stopwatch.Frequency/92).ToString("F4",CultureInfo.InvariantCulture)+" wait_calls="+JobTuning.PortalWaitCalls+" passes="+passes/costs.Length+" position="+view.transform.position);
             }
+        }
+        void CheckPortalDecals(ULTRAKILL.Portal.PortalManagerV2 manager, PostProcessV2_Handler post)
+        {
+            var blood = MonoSingleton<BloodsplatterManager>.Instance;
+            if (!Application.isBatchMode || Environment.GetEnvironmentVariable("ULTRAKILL_MAC_TEST_MUTE") != "1"
+                || blood.usedComputeShadersAtStart || blood.totalStainMesh.vertexCount != 0)
+                throw new Exception("Portal decal test needs a muted batch run with an empty CPU stain mesh.");
+            // Exercise the guard only. Never render with the wrong buffer type.
+            try
+            {
+                blood.usedComputeShadersAtStart = true;
+                if (PortalOptimization.SkipPortalGas(blood) || PortalOptimization.SkipPortalBlood(blood))
+                    throw new Exception("Compute decal draws must always run.");
+            }
+            finally { blood.usedComputeShadersAtStart = false; }
+            PortalVisibilityCache.Enabled = false;
+            void Render()
+            {
+                manager.render.Setup(manager.Scene, view, manager.portalCamera);
+                view.Render();
+            }
+            void Compare(bool empty)
+            {
+                for (int pose = -1; pose <= 1; pose++)
+                {
+                    view.transform.SetPositionAndRotation(viewPosition + Vector3.right * (.25f * pose),
+                        viewRotation * Quaternion.Euler(0, 15 * pose, 0));
+                    view.ResetCullingMatrix();
+                    view.ResetWorldToCameraMatrix();
+                    PortalOptimization.CompareOriginalPasses = true;
+                    Render();
+                    Render();
+                    var expected = CapturePixels(post.mainTex);
+                    int passes = FrameScopes.PortalCameraPasses;
+                    PortalOptimization.CompareOriginalPasses = false;
+                    PortalOptimization.SkippedGas = PortalOptimization.SkippedBlood = 0;
+                    Render();
+                    var actual = CapturePixels(post.mainTex);
+                    if (passes <= 0 || passes != FrameScopes.PortalCameraPasses || passes != PortalOptimization.SkippedGas
+                        || (empty ? passes : 0) != PortalOptimization.SkippedBlood)
+                        throw new Exception("Unexpected portal camera or decal skip count.");
+                    for (int i = 0; i < expected.Length; i++)
+                    {
+                        var a = expected[i];
+                        var b = actual[i];
+                        if (a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a)
+                            throw new Exception("Portal decal pass changed pixel " + i);
+                    }
+                    UnityEngine.Debug.Log($"[MacPortalDecals] pose={pose} passes={passes} vertices={blood.totalStainMesh.vertexCount} PASS");
+                }
+            }
+            Compare(true);
+            var parent = new GameObject("Portal stain fixture").AddComponent<BloodstainParent>();
+            parent.SendMessage("Start");
+            for (int i = 0; i < 128; i++)
+                parent.CreateChild(viewPosition + viewRotation * new Vector3(i % 16 - 8, -1, 1 + i / 16), Vector3.up, false, false);
+            blood.SendMessage("RebuildMesh");
+            if (blood.totalStainMesh.vertexCount == 0) throw new Exception("Failed to create a CPU stain mesh.");
+            Compare(false);
         }
         void CheckCacheInvalidation(ULTRAKILL.Portal.PortalManagerV2 manager, PostProcessV2_Handler post)
         {

@@ -6,6 +6,26 @@ ROOT=Path(__file__).resolve().parents[1];HERE=ROOT/'converter';WORK=HERE/'build-
 APP=ROOT/'ULTRAKILL Converter.app'
 def run(*args):subprocess.run(list(map(str,args)),check=True)
 def clone(src,dst):dst.parent.mkdir(parents=True,exist_ok=True);run('/bin/cp','-cR',src,dst)
+def add_release_player(payload):
+    # The existing port template contains our Steam library, app resources
+    # and the development player. Use Unity's matching universal release build
+    # for the executable and all four runtime libraries as a set.
+    runtime=ROOT/'runtime/Variations/macos_x64arm64_player_nondevelopment_mono/UnityPlayer.app/Contents'
+    release=payload/'release.app'
+    clone(payload/'template.app',release)
+    for name in ['MacOS/UnityPlayer','Frameworks/UnityPlayer.dylib','Frameworks/libMonoPosixHelper.dylib',
+                 'Frameworks/libmono-native.dylib','Frameworks/libmonobdwgc-2.0.dylib']:
+        src=runtime/name
+        if not src.is_file():
+            raise FileNotFoundError(f'Extract the Unity 2022.3.29f1 universal nondevelopment Mono player first. Missing {src}')
+        run('lipo',src,'-verify_arch','arm64','x86_64')
+        if name=='Frameworks/UnityPlayer.dylib' and b'2022.3.29f1' not in src.read_bytes():
+            raise ValueError('Expected the Unity 2022.3.29f1 release player.')
+        dst=release/'Contents'/name
+        dst.unlink()
+        clone(src,dst)
+        if name=='MacOS/UnityPlayer':dst.chmod(0o755)
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('--skip-freeze',action='store_true')
     p.add_argument('--output',type=Path,default=APP,help='Converter app destination under the repository root')
@@ -25,6 +45,8 @@ def main():
         raise SystemExit('Close the converter and finish or cancel active conversions before rebuilding it.')
     for arch in ['arm64','x86_64']:
         run('swiftc','-O','-target',f'{arch}-apple-macos11.0',HERE/'Converter.swift','-o',WORK/f'Converter-{arch}')
+        run('swiftc','-O','-target',f'{arch}-apple-macos11.0',HERE/'GameLauncher.swift','-o',WORK/f'launcher-{arch}')
+        run('swiftc','-O','-target',f'{arch}-apple-macos11.0',HERE/'SteamTool.swift','-o',WORK/f'SteamTool-{arch}')
         if not a.skip_freeze:
             python=ROOT/'.venv/bin/python' if arch=='arm64' else WORK/'venv-x86_64/bin/python'
             command=(['/usr/bin/arch','-x86_64'] if arch=='x86_64' else [])+[str(python),'-m','PyInstaller','--noconfirm','--onedir','--name','convert-worker','--distpath',str(WORK/f'dist-{arch}'),'--workpath',str(WORK/f'freeze-{arch}'),'--specpath',str(WORK/f'spec-{arch}'),'--collect-all','UnityPy','--exclude-module','tkinter',str(HERE/'worker.py')]
@@ -33,8 +55,11 @@ def main():
     if app.exists():shutil.rmtree(app)
     contents=app/'Contents';res=contents/'Resources';(contents/'MacOS').mkdir(parents=True);res.mkdir()
     clone(WORK/'Converter',contents/'MacOS/Converter')
+    run('lipo','-create',WORK/'SteamTool-arm64',WORK/'SteamTool-x86_64','-output',contents/'MacOS/ULTRAKILLSteamTool')
     for arch in ['arm64','x86_64']:clone(WORK/f'dist-{arch}/convert-worker',res/f'worker-{arch}')
     clone(HERE/'payload',res/'payload')
+    run('lipo','-create',WORK/'launcher-arm64',WORK/'launcher-x86_64','-output',res/'payload/GameLauncher')
+    add_release_player(res/'payload')
     shutil.copy2(ROOT/'ULTRAKILL.app/Contents/Resources/ULTRAKILL.icns',res/'Converter.icns')
     shutil.copy2(ROOT/'README.md',res/'README.md')
     info=dict(CFBundleExecutable='Converter',CFBundleIdentifier='local.ultrakill.converter',CFBundleName='ULTRAKILL Converter',CFBundleDisplayName='ULTRAKILL Converter',CFBundlePackageType='APPL',CFBundleInfoDictionaryVersion='6.0',CFBundleShortVersionString=a.version,CFBundleVersion=a.build,CFBundleIconFile='Converter.icns',LSMinimumSystemVersion='11.0',NSHighResolutionCapable=True,NSPrincipalClass='NSApplication')
