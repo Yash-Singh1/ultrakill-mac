@@ -22,6 +22,12 @@ namespace ULTRAKILL.MacPort
 
         void Start()
         {
+            if (System.Environment.GetEnvironmentVariable("ULTRAKILL_MAC_SHOW_FPS") == "1")
+                CreateOverlay();
+        }
+
+        void CreateOverlay()
+        {
             canvas = gameObject.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 32767;
@@ -52,8 +58,17 @@ namespace ULTRAKILL.MacPort
 
         void Update()
         {
-            if (!label) return;
-            if (Input.GetKeyDown(KeyCode.F7)) canvas.enabled = !canvas.enabled;
+            if (Input.GetKeyDown(KeyCode.F7))
+            {
+                if (!canvas) CreateOverlay();
+                else
+                {
+                    canvas.enabled = !canvas.enabled;
+                    sampleStart = Time.realtimeSinceStartupAsDouble;
+                    frames = 0;
+                }
+            }
+            if (!canvas || !canvas.enabled || !label) return;
             frames++;
             double elapsed = Time.realtimeSinceStartupAsDouble - sampleStart;
             if (elapsed < 0.25) return;

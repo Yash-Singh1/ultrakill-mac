@@ -26,6 +26,7 @@ def main():
     run('audit_metal.py','--app',arm,'--report',arm/'Contents/Resources/metal-audit.json')
     run('audit_clip_distances.py','--app',arm,'--report',arm/'Contents/Resources/clip-distance-audit.json')
     run('audit_inline_samplers.py','--app',arm,'--report',arm/'Contents/Resources/inline-sampler-audit.json')
+    run('precompile_app.py',arm)
     run('validate_metal.py','--app',arm,'--report',arm/'Contents/Resources/metal-compiler-validation.json')
     report={'source':describe_source(source),'universal':universal_build(arm,output)}
     report_path=ROOT/'reports'/f'bundle-{stamp}.json'

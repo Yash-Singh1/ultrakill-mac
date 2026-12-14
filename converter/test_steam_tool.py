@@ -86,6 +86,32 @@ exit 42
             f'\t"appid"\t"{appid}"\n\t"StateFlags"\t"{flags}"\n'
             f'\t"installdir"\t"{name}"\n}}\n')
 
+    def test_fps_launch_default_and_opt_in(self):
+        contents = self.app / 'Contents'
+        resources = contents / 'Resources'
+        (resources / 'ProfileSeed').mkdir()
+        config = resources / 'converter-profile.json'
+        original = json.loads(config.read_text())
+        launcher = contents / 'MacOS/ULTRAKILL'
+        subprocess.run(['swiftc', HERE / 'GameLauncher.swift', '-o', launcher], check=True)
+        (contents / 'MacOS/UnityPlayer').write_text(
+            '#!/bin/sh\nprintf "%s" "$ULTRAKILL_MAC_SHOW_FPS" > fps-state\n')
+        profile = self.base / 'profile'
+        self.manage('install', self.app)
+        for steam in (False, True):
+            for option in ({}, {'show_fps': True}, {'show_fps': False}):
+                with self.subTest(steam=steam, option=option):
+                    config.write_text(json.dumps({**original, **option}))
+                    expected = '1' if option.get('show_fps') else '0'
+                    env = dict(ULTRAKILL_MAC_TEST_MUTE='1',
+                               ULTRAKILL_MAC_DATA_PATH=str(profile / 'ULTRAKILL_Data'),
+                               ULTRAKILL_MAC_SHOW_FPS='0' if expected == '1' else '1')
+                    if steam:
+                        self.invoke('waitforexitandrun', str(self.windows), SteamAppId=APP_ID, **env)
+                    else:
+                        subprocess.run([launcher], env={**os.environ, **env}, check=True, timeout=10)
+                    self.assertEqual((profile / 'fps-state').read_text(), expected)
+
     def test_find_installed_copy_without_installing_tool(self):
         game = self.windows.parent
         assembly = game / 'ULTRAKILL_Data/Managed/Assembly-CSharp.dll'
@@ -187,8 +213,11 @@ exit "$TEST_EXIT"
         check_requirements(convert(preview=True), False, True)
         plugin.touch()
         initial = convert(preview=True)
+        self.assertFalse(initial['settings_visible'])
         self.assertTrue(initial['development_visible'])
         self.assertFalse(initial['development_enabled'])
+        self.assertTrue(initial['fps_visible'])
+        self.assertFalse(initial['fps_enabled'])
         self.assertFalse(initial['reconvert_visible'])
         check_requirements(initial, True, True)
         self.assertTrue(initial['steam_enabled'])
@@ -213,17 +242,33 @@ exit "$TEST_EXIT"
         standalone = convert('--output-folder', self.app.parent)
         self.assertEqual(standalone['requirements'], [])
         self.assertTrue(standalone['folders_visible'])
+        self.assertTrue(standalone['settings_visible'])
+        self.assertNotIn('--import-settings',arguments.read_text().splitlines())
+        convert('--output-folder',self.app.parent,'--import-settings')
+        self.assertIn('--import-settings',arguments.read_text().splitlines())
+        self.assertNotIn('--import-saves',arguments.read_text().splitlines())
+        convert('--output-folder',self.app.parent,'--import-settings','--import-saves')
+        self.assertIn('--import-settings',arguments.read_text().splitlines())
+        self.assertIn('--import-saves',arguments.read_text().splitlines())
         self.assertFalse(standalone['steam_enabled'])
         self.assertFalse(standalone['reconvert_visible'])
         self.assertTrue(standalone['development_visible'])
         self.assertFalse(standalone['development_enabled'])
+        self.assertTrue(standalone['fps_visible'])
+        self.assertFalse(standalone['fps_enabled'])
+        self.assertNotIn('--show-fps', arguments.read_text().splitlines())
+        with_fps = convert('--output-folder', self.app.parent, '--show-fps')
+        self.assertTrue(with_fps['fps_enabled'])
+        self.assertIn('--show-fps', arguments.read_text().splitlines())
         self.assertNotIn('--development', arguments.read_text().splitlines())
         convert('--output-folder', self.app.parent, '--development')
+        self.assertNotIn('--show-fps', arguments.read_text().splitlines())
         self.assertIn('--development', arguments.read_text().splitlines())
         self.assertFalse(self.tool.parent.exists())
         convert('--install-steam-tool', exit_code=1)
         self.assertFalse(self.tool.parent.exists())
-        result = convert('--install-steam-tool', '--output-folder', self.app.parent)
+        result = convert('--install-steam-tool', '--output-folder', self.app.parent, '--show-fps')
+        self.assertIn('--show-fps', arguments.read_text().splitlines())
         self.assertIn('ULTRAKILL (native macOS)', result['detail'])
         self.assertFalse(result['folders_visible'])
         self.assertTrue(Path(self.manage('status')).samefile(managed))
@@ -232,13 +277,19 @@ exit "$TEST_EXIT"
         arguments.unlink()
         convert('--install-steam-tool')
         self.assertFalse(arguments.exists())
-        rebuilt = convert('--reconvert-steam', '--import-saves')
+        rebuilt = convert('--reconvert-steam', '--import-saves', '--import-settings')
         self.assertIn('updated', rebuilt['status'])
         params = arguments.read_text().splitlines()
         self.assertEqual(params[-3:], ['--steam-install', '--reconvert-profile',
                                        self.manage('managed-profile', managed)])
         self.assertNotIn('--import-saves', params)
+        self.assertNotIn('--import-settings', params)
         self.assertNotIn('--development', params)
+        self.assertNotIn('--show-fps', params)
+        self.assertTrue(rebuilt['fps_visible'])
+        self.assertFalse(rebuilt['fps_enabled'])
+        self.assertTrue(convert('--reconvert-steam', '--show-fps')['fps_enabled'])
+        self.assertIn('--show-fps', arguments.read_text().splitlines())
         self.assertTrue(rebuilt['development_visible'])
         development = convert('--reconvert-steam', '--development')
         self.assertTrue(development['development_enabled'])

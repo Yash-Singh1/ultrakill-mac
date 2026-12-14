@@ -2,7 +2,7 @@
 
 Source for an unofficial macOS port and converter. It converts a supported Windows Steam installation, downloaded Steam depot, or game folder into a universal `ULTRAKILL.app` for Apple silicon and Intel on macOS 11 or later.
 
-The port uses Unity 2022.3.29f1's Mac Mono player, translates Windows graphics shaders to Metal 2.2, patches platform-dependent managed code, and compiles the game's Burst routines for both architectures. It does not reconstruct an editable Unity project. Complete shader parity remains unverified. Intel execution was tested through Rosetta, but physical Intel GPU and macOS 11 testing remain outstanding.
+The port uses Unity 2022.3.29f1's Mac Mono player, precompiles translated vertex and fragment shaders as Metal 2.3 libraries for macOS 11 or later, patches platform-dependent managed code, and compiles the game's Burst routines for both architectures. It does not reconstruct an editable Unity project. Complete shader parity remains unverified. Intel execution was tested through Rosetta, but physical Intel GPU and macOS 11 testing remain outstanding.
 
 The repository contains source only. Game files, saves, app bundles, runtime binaries, extracted shaders, generated patches, caches, and test captures stay local and are ignored by Git. `shader-source/Cage.hlsl` is the handwritten port implementation used by the shader comparison tools.
 
@@ -14,9 +14,13 @@ A locally packaged `ULTRAKILL Converter.app` accepts a game directory, `ULTRAKIL
 
 The verified patch pack supports the original Windows build used during development and Steam build 22957324 (depot 1229491, manifest 478022536369056752). It checks the required game code and assets and rejects unsupported versions, missing required files, or modified required files. Extra files and directories, including `.DS_Store`, backups, and mods, are ignored and never copied into the app. Windows files under `ULTRAKILL_Data/Plugins` are discarded and replaced by the native payload, so changes or missing files there do not block conversion. Required files and their directories may not be symlinks; links in ignored extras are not followed. Updates that change required files need a new verified patch pack.
 
-**Enable Unity development mode** starts unchecked for both Steam and standalone conversions. Leave it off for Unity's release player. Check it for the development watermark, automatic error display, and additional profiling data. For an existing Steam installation, quit the game and click **Reconvert** to apply the setting. The FPS counter and player log still work in release builds. ULTRAKILL's own console can still list errors.
+**Show FPS counter on launch** starts unchecked for both Steam and standalone conversions. Press **F7** in the game to show or hide the counter for the current session. The next launch uses the setting you chose during conversion. For an existing Steam installation, quit the game, choose the setting and click **Reconvert**.
 
-The optional save import copies Windows saves into a new Mac profile without importing Windows graphics settings. Each output uses `~/Library/Application Support/ULTRAKILL Mac/<profile ID>/`. Moving an app preserves its profile. Each new standalone conversion creates a separate profile and requires an unused output path.
+**Enable Unity development mode** also starts unchecked. Leave it off for Unity's release player. Check it for the development watermark, automatic error display, and additional profiling data. The FPS counter and player log still work in release builds. ULTRAKILL's own console can still list errors.
+
+In **Standalone app**, **Import settings and input bindings** is independent of save import. Select either option or both. The converter reads the game's `Preferences` folder for keyboard and controller bindings, sensitivity, audio, graphics, and playlist settings. It keeps Discord integration and unsupported compute effects off. Empty or missing files use defaults. If a selected file contains invalid JSON, the converter names it so you can fix it or skip the import. It leaves the source files alone.
+
+The optional save import copies Windows saves into a new Mac profile. Each output uses `~/Library/Application Support/ULTRAKILL Mac/<profile ID>/`. Moving an app preserves its profile. Each new standalone conversion creates a separate profile and requires an unused output path.
 
 The packaged converter includes its native workers and runtime dependencies and works offline. It does not launch the game. Converter logs go to `~/Library/Logs/ULTRAKILL Converter/`; game logs and frame diagnostics go into the output's profile. The prebuilt converter and its generated payload are excluded from this repository.
 
@@ -70,11 +74,15 @@ To package the converter, first prepare a verified local development app and sha
 .venv/bin/python converter/package.py
 ```
 
+The developer build embeds compiled libraries in the Unity shader assets. The converter applies those patches offline. Users do not need Xcode. Metal still creates render pipelines and specializes functions on the target Mac.
+
 Preparation currently expects both development inputs at `../ULTRAKILL` and `../depots/depots/1229491/22957324`. Packaging also needs an Intel Python environment at `converter/build-work/venv-x86_64` with matching dependencies. The output is `ULTRAKILL Converter.app`.
 
 ## Port changes and checks
 
-The port repairs Metal buffer bindings, texture dimension queries, fixed samplers, and portal clipping outputs. It replaces Windows engine memory-layout accesses, caches blood decal geometry, enables native Burst routines, and guards blood cleanup after buffer disposal. It disables native graphics jobs because captures showed long rendering-job waits. Portal visibility caching is enabled by default for the current Steam depot renderer. The older supported Windows build retains its original managed portal renderer. Identical visibility inputs reuse the last GPU mask. Camera or portal changes refresh it. Portal cameras still render the rooms every frame. On the CPU rendering path, the depot build skips the unused gasoline pass and skips the blood pass only when the stain mesh has zero vertices. Compute shader effects remain disabled. Steam initialization and read-only stats callbacks passed on both architectures.
+The port repairs Metal buffer bindings, texture dimension queries, fixed samplers, and portal clipping outputs. It replaces Windows engine memory-layout accesses, caches blood decal geometry, enables native Burst routines, and guards blood cleanup after buffer disposal. It disables native graphics jobs because captures showed long rendering-job waits. Portal visibility caching is enabled by default for the current Steam depot renderer. The older supported Windows build retains its original managed portal renderer. Identical visibility inputs reuse the last GPU mask. Camera or portal changes refresh it. Portal cameras still render the rooms every frame. In Fraud the renderer skips nested portal views that cover less than 0.04% of the image. Direct views retain their original threshold and all rendered views stay at full resolution. Small details seen through multiple portals can disappear. On the CPU rendering path, the depot build skips the unused gasoline pass and skips the blood pass only when the stain mesh has zero vertices. Compute shader effects remain disabled. Steam initialization and read-only stats callbacks passed on both architectures.
+
+In Fraud, the renderer draws fewer overlapping bloodstains and keeps more detail around the edges of each patch. Individual splatter shapes can change, and some stains can still appear across portal openings. The Steam build prepares shaders for the 8-3 intro during level loading.
 
 The FPS display toggles with F7. Frame diagnostics record CPU and frame-time summaries, portal camera passes, rendering resolution, and asynchronous CPU/GPU timings in Fraud. Shader checks use windowless Metal fixtures. Controlled blood workloads and isolated Burst routines improved, but those measurements do not establish performance throughout the campaign. Fraud benchmarks reject blank render targets and require a rendered image before reporting timings.
 

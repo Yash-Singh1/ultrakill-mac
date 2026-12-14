@@ -38,6 +38,8 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let sourceButton=NSButton(title:"Choose…",target:nil,action:nil)
     let outputButton=NSButton(title:"Choose…",target:nil,action:nil)
     let saves=NSButton(checkboxWithTitle:"Copy Windows saves into the new Mac profile",target:nil,action:nil)
+    let settings=NSButton(checkboxWithTitle:"Import settings and input bindings",target:nil,action:nil)
+    let showFPS=NSButton(checkboxWithTitle:"Show FPS counter on launch",target:nil,action:nil)
     let development=NSButton(checkboxWithTitle:"Enable Unity development mode",target:nil,action:nil)
     let mode=NSSegmentedControl(labels:["Steam","Standalone app"],trackingMode:.selectOne,target:nil,action:nil)
     let folders=NSStackView()
@@ -154,6 +156,12 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         reconvertButton.toolTip="Rebuild the Mac app from the current Steam files and keep your saves and settings."
         if args.contains("--import-saves"){saves.state = .on}
         stack.addArrangedSubview(saves)
+        settings.state=args.contains("--import-settings") ? .on : .off
+        settings.toolTip="Copy key and controller bindings, sensitivity, audio, graphics, and playlists from the game's Preferences folder."
+        stack.addArrangedSubview(settings)
+        showFPS.state=args.contains("--show-fps") ? .on : .off
+        showFPS.toolTip="Press F7 in the game to show or hide the counter for that session."
+        stack.addArrangedSubview(showFPS)
         development.state=args.contains("--development") ? .on : .off
         development.toolTip="Include Unity's in-game error console and Development Build watermark. Reconvert to change this on an installed app."
         stack.addArrangedSubview(development)
@@ -191,6 +199,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         steamButton.isHidden = !usingSteam || process != nil || linkedApp.isEmpty
         reconvertButton.isHidden = !usingSteam || managedProfile == nil || process != nil || migrating
         development.isHidden = usingSteam && (scanning || !readyForSteam || needsMigration || (managedProfile == nil && (setupComplete || managedApp.map{FileManager.default.fileExists(atPath:$0.path)} == true)))
+        showFPS.isHidden = development.isHidden
         convertButton.isHidden=process != nil
         window.contentView!.layoutSubtreeIfNeeded()
         let height=ceil(stack.fittingSize.height)+40
@@ -256,6 +265,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func changeMode(){
         guard process == nil else {return}
         folders.isHidden=usingSteam
+        settings.isHidden=usingSteam
         requirements.isHidden = !usingSteam || scanning
         logURL=nil;resultURL=nil
         status.stringValue="";detail.stringValue=""
@@ -297,7 +307,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func chooseOutput(){pick(outputField)}
     func pick(_ field:NSTextField){let p=NSOpenPanel();p.canChooseDirectories=true;p.canChooseFiles=false;p.allowsMultipleSelection=false;p.canCreateDirectories=true;p.directoryURL=URL(fileURLWithPath:field.stringValue.isEmpty ? NSHomeDirectory():field.stringValue);p.beginSheetModal(for:window){r in if r == .OK,let u=p.url{field.stringValue=u.path}}}
     func setRunning(_ running:Bool){
-        for b in [sourceButton,outputButton,convertButton,saves,development,steamButton]{b.isEnabled = !running}
+        for b in [sourceButton,outputButton,convertButton,saves,settings,showFPS,development,steamButton]{b.isEnabled = !running}
         manageItem.isEnabled = !running
         mode.isEnabled = !running
         sourceField.isEditable = !running;outputField.isEditable = !running
@@ -420,6 +430,8 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let output=URL(fileURLWithPath:folder,isDirectory:true).appendingPathComponent("ULTRAKILL.app")
         let p=Process();p.executableURL=worker;p.arguments=["--payload",res.appendingPathComponent("payload").path,"--source",source,"--output",output.path]+(usingSteam ? ["--steam-install"]:[])+(!saves.isHidden && saves.state == .on ? ["--import-saves"]:[])
         if let profile=rebuild {p.arguments?.append(contentsOf:["--reconvert-profile",profile])}
+        if !usingSteam && settings.state == .on {p.arguments?.append("--import-settings")}
+        if showFPS.state == .on {p.arguments?.append("--show-fps")}
         if development.state == .on {p.arguments?.append("--development")}
         reconverting=rebuild != nil
         let pipe=Pipe();p.standardOutput=pipe;p.standardError=pipe
@@ -541,6 +553,9 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         var report:[String:Any]=["status":status.stringValue,"detail":detail.stringValue,"steam_enabled":usingSteam,"folders_visible":!folders.isHidden,"saves_visible":!saves.isHidden,"action":convertButton.title,"progress":progress.doubleValue,"result":resultURL?.path ?? "","convert_enabled":convertButton.isEnabled,"cancel_enabled":cancelButton.isEnabled,"reveal_enabled":revealButton.isEnabled,"source":sourcePath,"output":outputPath]
         report["reconvert_visible"] = !reconvertButton.isHidden
+        report["settings_visible"] = !settings.isHidden
+        report["fps_enabled"] = showFPS.state == .on
+        report["fps_visible"] = !showFPS.isHidden
         report["development_enabled"] = development.state == .on
         report["development_visible"] = !development.isHidden
         report["requirements"]=requirements.isHidden ? [] : [notProtonRow,gameRow].map {

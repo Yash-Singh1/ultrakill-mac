@@ -10,6 +10,8 @@ from portal_support import supports_portal_cache
 from scan_source_shaders import scan
 from make_universal import native_files
 import convert_metal as cm
+import metal_library
+from precompile_app import defaults
 from burst_support import install_burst
 from steam_support import install_steam
 from chess_support import build_engine, ENGINE_NAME
@@ -64,7 +66,8 @@ def profile(source,label):
     identity=filehash(data/'Managed/Assembly-CSharp.dll');cache=WORK/(identity+'.json')
     cached=json.loads(cache.read_text()) if cache.exists() else None
     fingerprint=runtime_fingerprint()
-    if cached and cached.get('runtime_fingerprint')==fingerprint:return cached
+    shader_fingerprint=sha((filehash(ROOT/'tools/convert_metal.py')+metal_library.fingerprint()).encode())
+    if cached and cached.get('runtime_fingerprint')==fingerprint and cached.get('shader_fingerprint')==shader_fingerprint:return cached
     print('Preparing',label,flush=True)
     app=WORK/identity/'ULTRAKILL.app';managed=app/'Contents/Resources/Data/Managed'
     if app.exists():shutil.rmtree(app)
@@ -107,7 +110,7 @@ def profile(source,label):
     binary={}
     for rel in ['Managed/Assembly-CSharp.dll','Managed/Facepunch.Steamworks.Win64.dll','globalgamemanagers']:
         binary[rel]=delta((data/rel).read_bytes(),(app/'Contents/Resources/Data'/rel).read_bytes(),force_delta=True)
-    if cached:
+    if cached and cached.get('shader_fingerprint')==shader_fingerprint:
         # Runtime fixes can change without the verified input or shader pack
         # changing. Refresh their helpers and deltas rather than returning stale
         # assemblies or regenerating the entire shader pack.
@@ -138,7 +141,7 @@ def profile(source,label):
             if not cached.exists():raise ValueError('No verified shader cache for '+name+' in '+filename)
             d=cm.upgrade_inline_samplers(cm.upgrade_clip_distances(cm.upgrade_recovered_cage(cm.upgrade_transparent_sampler(cm.upgrade_texture_dimensions(cm.upgrade_color_outputs(cm.upgrade_buffer_bindings(pickle.loads(cached.read_bytes()))),obj,name)),obj),obj))
             if 14 not in d['platforms']:raise ValueError('Missing Metal platform in '+name)
-            old=obj.get_raw_data();obj.save_typetree(d);new=obj.data
+            old=obj.get_raw_data();obj.save_typetree(metal_library.precompile(d));new=obj.data
             specs.append(dict(delta(old,new),asset=obj.assets_file.name,id=str(obj.path_id),name=name))
             names.append(name)
         shader_files[filename]=specs
@@ -147,6 +150,7 @@ def profile(source,label):
     files={str(p.relative_to(data)):filehash(p) for p in sorted(data.rglob('*')) if p.is_file()}
     p=dict(name=label,assembly_sha256=identity,files=files,binary_patches=binary,helpers=str(helpers.relative_to(OUT)),shader_files=shader_files,shader_count=len(names),universal_binaries=[str(p) for p in native_files(OUT/'template.app')]+['Contents/Plugins/lib_burst_generated.bundle'])
     p['runtime_fingerprint']=fingerprint
+    p['shader_fingerprint']=shader_fingerprint
     p['portal_visibility_cache']=portal_cache
     p['chess_engine']=chess
     if chess:p['universal_binaries'].append('Contents/Resources/Data/StreamingAssets/ChessEngine/'+ENGINE_NAME)
@@ -157,6 +161,8 @@ def profile(source,label):
 def main():
     (OUT/'patches').mkdir(parents=True,exist_ok=True);WORK.mkdir(exist_ok=True)
     template()
+    defaults(ROOT/'ULTRAKILL.app/Contents/Resources/unity default resources',
+             OUT/'template.app/Contents/Resources', OUT)
     profiles=[profile(ROOT.parent/'ULTRAKILL','Original Windows folder'),profile(ROOT.parent/'depots/depots/1229491/22957324','Steam depot 22957324')]
     (OUT/'manifest.json').write_text(json.dumps(dict(format=1,unity='2022.3.29f1',profiles=profiles),indent=2)+'\n')
     print('Payload ready:',OUT,flush=True)

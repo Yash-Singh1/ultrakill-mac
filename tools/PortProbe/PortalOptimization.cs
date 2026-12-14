@@ -8,6 +8,11 @@ namespace ULTRAKILL.MacPort
     {
         public static bool Installed { get; private set; }
         public static string Caption => "Portal optimization enabled";
+        // Pass the opt-in bit through the existing Burst signature. The query
+        // restores the original positive threshold for every direct view.
+        public static float PortalArea(float pixels) =>
+            pixels > 0 && (SceneHelper.CurrentScene ?? "").StartsWith("Level 8-", System.StringComparison.Ordinal)
+                ? -pixels : pixels;
 #if FRAUD_TEST_TOOLS
         internal static bool CompareOriginalPasses;
         internal static int SkippedGas, SkippedBlood;
@@ -49,6 +54,9 @@ namespace ULTRAKILL.MacPort
             PortalVisibilityCache.Enabled=true;
             PortalVisibilityCache.Invalidate();
             root.AddComponent<PortalOptimization>();
+#if PORTAL_OPTIMIZATION
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += IntroWarmup.OnLoad;
+#endif
             Debug.Log("[MacPortals] Portal visibility cache enabled.");
         }
         void OnDestroy()

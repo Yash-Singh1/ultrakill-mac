@@ -13,10 +13,31 @@ string Body(MethodDefinition m) => string.Join("\n", m.Body.Instructions.Select(
 var methods = Types(module.Types).SelectMany(t => t.Methods).Where(m => m.HasBody).ToArray();
 string Key(MethodDefinition m) => m.FullName + "#" + m.MetadataToken.RID;
 var before = methods.ToDictionary(Key, Body);
+// Mono recursively marshals NativePortalScene for every Burst query. The
+// three generated stubs pass it read-only by address. Keep a managed byref
+// across the call so Mono pins the original data without walking its fields.
+int SceneQueries(MethodDefinition method, bool verify)
+{
+    if (method.Name != "Invoke" || method.DeclaringType.DeclaringType?.FullName != "ULTRAKILL.Portal.PortalScene"
+        || !method.DeclaringType.Name.EndsWith("$BurstDirectCall")) return 0;
+    var scene = module.GetType("ULTRAKILL.Portal.Native.NativePortalScene");
+    var call = (CallSite)method.Body.Instructions.Single(i => i.OpCode == OpCodes.Calli).Operand;
+    int count = 0;
+    foreach (var arg in method.Parameters.Where(p => p.ParameterType.FullName == scene.FullName + "&"))
+    {
+        var slot = call.Parameters[arg.Index];
+        if (!arg.IsIn || slot.ParameterType.FullName != (verify ? "System.Byte&" : arg.ParameterType.FullName))
+            throw new Exception("Unexpected Burst scene parameter in " + method.FullName);
+        slot.ParameterType = verify ? arg.ParameterType : new ByReferenceType(module.TypeSystem.Byte);
+        count++;
+    }
+    return count;
+}
 var originals = new Dictionary<(string, int), MethodReference>();
 var helper = new TypeReference("ULTRAKILL.MacPort", "JobTuning", module, module.AssemblyReferences.Single(r => r.Name == "PortProbe"));
 var changed = new List<string>();
 int cacheBeginInstructionCount=0;
+Instruction[] areaRule = Array.Empty<Instruction>();
 foreach (var method in module.Types.Single(t => t.FullName == "ULTRAKILL.Portal.PortalRenderV2").Methods.Where(m => m.HasBody))
 {
     foreach (var instruction in method.Body.Instructions)
@@ -108,6 +129,7 @@ if (args.Contains("--full-resolution"))
 if(args.Contains("--portal-visibility-cache"))
 {
     if(!args.Contains("--portal-async-visibility") || !args.Contains("--portal-sync-timing")) throw new Exception("Visibility cache requires both visibility and wait wrappers.");
+    if (methods.Sum(m => SceneQueries(m, false)) != 4) throw new Exception("Unexpected Burst query layout.");
     var renderer=module.Types.Single(t=>t.FullName=="ULTRAKILL.Portal.PortalRenderV2");
     var render=renderer.Methods.Single(m=>m.Name=="Render");
     var prepass=renderer.Fields.Single(f=>f.Name=="prepassPortals");
@@ -133,6 +155,27 @@ if(args.Contains("--portal-visibility-cache"))
     var code = render.Body.Instructions;
     var blood = render.Body.Variables.Single(v => v.VariableType.FullName == "BloodsplatterManager");
     var optimization = new TypeReference("ULTRAKILL.MacPort", "PortalOptimization", module, helper.Scope);
+    // Prune the entire subtree before the game builds any prepass or camera
+    // commands. Only nested views use a floor of 1/2500 of the render target.
+    var setup = renderer.Methods.Single(m => m.Name == "Setup");
+    var area = setup.Body.Instructions.Single(i => i.Operand is FieldReference f && f.Name == "minPortalPixelArea");
+    var select = new MethodReference("PortalArea", module.TypeSystem.Single, optimization);
+    select.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+    setup.Body.GetILProcessor().InsertAfter(area, Instruction.Create(OpCodes.Call, select));
+    var query = renderer.Methods.Single(m => m.Name == "GetOnscreenPortalsBurst$BurstManaged");
+    ParameterDefinition Arg(string name) => query.Parameters.Single(p => p.Name == name);
+    var threshold = Arg("minPortalPixelArea");
+    var first = query.Body.Instructions[0];
+    var max = module.GetMemberReferences().OfType<MethodReference>().First(m => m.FullName == "System.Single Unity.Mathematics.math::max(System.Single,System.Single)");
+    areaRule = new[] {
+        Instruction.Create(OpCodes.Ldarg, threshold), Instruction.Create(OpCodes.Ldc_R4, 0f), Instruction.Create(OpCodes.Bge, first),
+        Instruction.Create(OpCodes.Ldarg, threshold), Instruction.Create(OpCodes.Neg), Instruction.Create(OpCodes.Starg, threshold),
+        Instruction.Create(OpCodes.Ldarg, Arg("depth")), Instruction.Create(OpCodes.Brfalse, first),
+        Instruction.Create(OpCodes.Ldarg, threshold), Instruction.Create(OpCodes.Ldarg, Arg("screenArea")),
+        Instruction.Create(OpCodes.Conv_R4), Instruction.Create(OpCodes.Ldc_R4, 2500f), Instruction.Create(OpCodes.Div),
+        Instruction.Create(OpCodes.Call, max), Instruction.Create(OpCodes.Starg, threshold)
+    };
+    foreach (var op in areaRule) query.Body.GetILProcessor().InsertBefore(first,op);
     Instruction AfterComposite(string material)
     {
         var field = code.Single(i => i.Operand is FieldReference f && f.Name == material);
@@ -166,8 +209,20 @@ assembly.Write(args[1]);
 using var check = AssemblyDefinition.ReadAssembly(args[1], new ReaderParameters { AssemblyResolver = resolver });
 var checkMethods = Types(check.MainModule.Types).SelectMany(t => t.Methods).Where(m => m.HasBody).ToArray();
 if (checkMethods.Length != methods.Length) throw new Exception("Unexpected method count.");
+if (areaRule.Length != 0 && checkMethods.Sum(m => SceneQueries(m, true)) != 4)
+    throw new Exception("Missing native scene arguments.");
 foreach (var method in checkMethods)
 {
+    if (areaRule.Length != 0 && method.DeclaringType.FullName == "ULTRAKILL.Portal.PortalRenderV2")
+    {
+        var body = method.Body.Instructions;
+        if (method.Name == "Setup") body.Remove(body.Single(i => i.Operand is MethodReference r && r.Name == "PortalArea"));
+        if (method.Name == "GetOnscreenPortalsBurst$BurstManaged")
+            foreach (var op in areaRule) {
+                if (body[0].OpCode != op.OpCode) throw new Exception("Invalid nested portal threshold.");
+                body.RemoveAt(0);
+            }
+    }
     if(args.Contains("--portal-visibility-cache") && method.DeclaringType.FullName=="ULTRAKILL.Portal.PortalRenderV2" && method.Name=="Render")
     {
         var code = method.Body.Instructions;

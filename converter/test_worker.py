@@ -3,6 +3,48 @@ import ctypes, hashlib, importlib.util, json, pathlib, subprocess, sys, tempfile
 HERE=pathlib.Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('converter_worker',HERE/'worker.py');w=importlib.util.module_from_spec(spec);spec.loader.exec_module(w)
 class Boundaries(unittest.TestCase):
+    def test_standalone_settings_import_keeps_bindings_and_pref_scopes(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=pathlib.Path(t)
+            prefs=root/'Preferences'
+            (prefs/'Playlists').mkdir(parents=True)
+            binds={'controlScheme':'Keyboard & Mouse','modifiedActions':{
+                'Jump':[{'path':'<Keyboard>/j'}],
+                'Move':[{'isComposite':True,'path':'2DVector','parts':{'up':'<Keyboard>/w'}}]}}
+            source={'Binds.json':binds,'Prefs.json':{'fieldOfView':110,'allVolume':0.4,'discordIntegration':True},
+                    'LocalPrefs.json':{'mouseSensitivity':18.5,'resolutionWidth':1920,'disabledComputeShaders':False},
+                    'Playlists/slot1.json':{'_ids':[]},'Playlist.json':[]}
+            for name,value in source.items():
+                (prefs/name).write_text(json.dumps(value),encoding='utf-8-sig')
+            (prefs/'Playlists/slot2.json').touch()
+            (prefs/'extra.json').write_text('unrelated')
+            self.assertEqual(w.profile_preferences(root,False),{'Prefs.json':w.DEFAULT_PREFS})
+            result=w.profile_preferences(root,True)
+            self.assertEqual(set(result),set(source))
+            self.assertEqual(result['Binds.json'],binds)
+            self.assertEqual(result['LocalPrefs.json']['mouseSensitivity'],18.5)
+            self.assertEqual(result['Prefs.json']['fieldOfView'],110)
+            self.assertNotIn('mouseSensitivity',result['Prefs.json'])
+            self.assertTrue(result['LocalPrefs.json']['disabledComputeShaders'])
+            self.assertFalse(result['Prefs.json']['discordIntegration'])
+            self.assertEqual(json.loads((prefs/'LocalPrefs.json').read_bytes()),source['LocalPrefs.json'])
+
+    def test_settings_missing_invalid_and_symlink(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=pathlib.Path(t)
+            self.assertEqual(w.profile_preferences(root,True),{'Prefs.json':w.DEFAULT_PREFS})
+            prefs=root/'Preferences';prefs.mkdir()
+            binds=prefs/'Binds.json'
+            for raw in ('{','null','{"modifiedActions":{"Jump":42}}'):
+                binds.write_text(raw)
+                with self.assertRaisesRegex(ValueError,'Binds.json'):w.profile_preferences(root,True)
+            binds.unlink()
+            binds.symlink_to(root/'outside')
+            with self.assertRaisesRegex(ValueError,'Binds.json'):w.profile_preferences(root,True)
+            self.assertEqual(w.profile_preferences(root,False),{'Prefs.json':w.DEFAULT_PREFS})
+            binds.unlink()
+            (prefs/'Playlists').symlink_to(root)
+            with self.assertRaisesRegex(ValueError,'linked'):w.profile_preferences(root,True)
     def supported_source(self, root):
         source=root/'game';data=source/'ULTRAKILL_Data';payload=root/'pack';payload.mkdir()
         for name in ['Managed/Assembly-CSharp.dll','Managed/UnityEngine.CoreModule.dll','sharedassets0.assets','Plugins/x86_64/steam_api64.dll']:

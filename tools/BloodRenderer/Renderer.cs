@@ -11,7 +11,26 @@ namespace ULTRAKILL.MacPort
         sealed class State
         {
             public NativeArray<GenerateBloodMeshJob.VertexData> vertices;
-            public int capacity;
+            public int capacity, processed, drawn;
+            public bool compact;
+            public readonly HashSet<int4> cells = new HashSet<int4>();
+            public readonly HashSet<int4> edges = new HashSet<int4>();
+
+            // Keep a finer pattern on the perimeter of each patch of blood.
+            public bool Covered(float3 position, float3 normal)
+            {
+                var a = math.abs(normal);
+                int axis = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
+                int face = axis * 2 + (normal[axis] > 0 ? 1 : 0);
+                var cell = new int4((int3)math.floor(position * 2), face);
+                if (cells.Add(cell)) return false;
+                var u = axis == 0 ? new int4(0,1,0,0) : new int4(1,0,0,0);
+                var v = axis == 2 ? new int4(0,1,0,0) : new int4(0,0,1,0);
+                if (cells.Contains(cell+u) && cells.Contains(cell-u) &&
+                    cells.Contains(cell+v) && cells.Contains(cell-v)) return true;
+                return !edges.Add(new int4((int3)math.floor(position * 3), face));
+            }
+
             public Bounds bounds;
             public bool hasBounds;
         }
@@ -45,22 +64,41 @@ namespace ULTRAKILL.MacPort
             }
             if (begin == int.MaxValue || begin < 0 || end <= begin) { begin=0; end=count; }
             begin=Math.Min(begin,count); end=Math.Min(end,count);
+            bool compact = (SceneHelper.CurrentScene ?? "").StartsWith("Level 8-", StringComparison.Ordinal);
+            // New stains append to the visible mesh. Checkpoint restores, slot
+            // reuse and removals can uncover older stains, so replay in slot order.
+            if (compact && (begin != state.processed || end != count || !state.compact))
+            {
+                begin = 0; end = count;
+                state.cells.Clear();
+                state.edges.Clear();
+                state.hasBounds = false;
+                state.drawn = 0;
+            }
+            if (!compact && state.compact) { begin = 0; end = count; }
+            state.compact = compact;
+            state.processed = count;
+            int first = compact ? state.drawn : begin;
             for (int i = begin; i < end; i++)
             {
                 var p=b.props[i]; float3 normal=p.norm; float length=math.lengthsq(normal);
                 bool valid=math.all(math.isfinite(p.pos)) && math.all(math.isfinite(normal)) && math.isfinite(length) && length>1e-12f;
-                if (!valid) { for (int j=0;j<4;j++) state.vertices[i*4+j]=default; continue; }
+                if (compact && (!valid || state.Covered(p.pos, normal))) continue;
+                // Preserve the original index for atlas selection and rotation.
+                int slot = compact ? state.drawn++ : i;
+                if (!valid) { for (int j=0;j<4;j++) state.vertices[slot*4+j]=default; continue; }
                 normal*=math.rsqrt(length); math.orthonormal_basis(normal,out var basis,out var unused);
                 var matrix=float4x4.TRS(p.pos,math.mul(quaternion.LookRotation(normal,basis),quaternion.RotateZ(i%359)),new float3(1.28f,1.28f,1));
                 for (int j=0;j<4;j++)
                 {
                     var vertex=new GenerateBloodMeshJob.VertexData { position=math.mul(matrix,new float4(j==0||j==3?-1:1,j<2?1:-1,0,1)).xyz, normal_Offset=(half4)new float4(p.norm,i), uv=new half2((half)(j==1||j==2?1:0),(half)(j>=2?1:0)),center=p.pos };
-                    state.vertices[i*4+j]=vertex;
+                    state.vertices[slot*4+j]=vertex;
                     Vector3 point=vertex.position;
                     if (!state.hasBounds) { state.bounds=new Bounds(point,Vector3.zero); state.hasBounds=true; } else state.bounds.Encapsulate(point);
                 }
             }
-            if (end>begin) mesh.SetVertexBufferData(state.vertices,begin*4,begin*4,(end-begin)*4,0,flags);
+            if (compact) end = count = state.drawn;
+            if (end>first) mesh.SetVertexBufferData(state.vertices,first*4,first*4,(end-first)*4,0,flags);
             mesh.subMeshCount=1;
             mesh.SetSubMesh(0,new SubMeshDescriptor(0,count*6) { bounds=state.bounds,vertexCount=count*4 },flags);
             mesh.bounds=state.hasBounds?state.bounds:new Bounds(Vector3.zero,Vector3.zero);

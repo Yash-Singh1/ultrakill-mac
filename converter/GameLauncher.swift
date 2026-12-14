@@ -44,6 +44,7 @@ do {
     try fm.createDirectory(at:diagnostics,withIntermediateDirectories:true)
     setenv("ULTRAKILL_MAC_DATA_PATH",link.path,1)
     setenv("ULTRAKILL_MAC_DIAGNOSTICS_PATH",diagnostics.path,1)
+    setenv("ULTRAKILL_MAC_SHOW_FPS", (config["show_fps"] as? Bool) == true ? "1" : "0", 1)
     let source = config["source"] as? String ?? ""
     let escaped = source.replacingOccurrences(of:"\\",with:"\\\\").replacingOccurrences(of:"\"",with:"\\\"")
     let sandbox = "(version 1)\n(allow default)\n" + (source.isEmpty ? "" : "(deny file-write* (subpath \"\(escaped)\"))\n")

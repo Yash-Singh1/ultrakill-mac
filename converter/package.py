@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Freeze both workers and assemble the self-contained native converter app."""
 from pathlib import Path
-import argparse, plistlib, subprocess, shutil, re
+import argparse, json, plistlib, subprocess, shutil, re
 ROOT=Path(__file__).resolve().parents[1];HERE=ROOT/'converter';WORK=HERE/'build-work'
 APP=ROOT/'ULTRAKILL Converter.app'
 def run(*args):subprocess.run(list(map(str,args)),check=True)
@@ -58,6 +58,17 @@ def main():
     run('lipo','-create',WORK/'SteamTool-arm64',WORK/'SteamTool-x86_64','-output',contents/'MacOS/ULTRAKILLSteamTool')
     for arch in ['arm64','x86_64']:clone(WORK/f'dist-{arch}/convert-worker',res/f'worker-{arch}')
     clone(HERE/'payload',res/'payload')
+    # Earlier builds share the local patch cache. Ship only the active manifest.
+    pack = res/'payload'
+    manifest = json.loads((pack/'manifest.json').read_text())
+    active = set()
+    for profile in manifest['profiles']:
+        active.update(spec['patch'] for spec in profile['binary_patches'].values())
+        for group in profile['shader_files'].values():
+            active.update(spec['patch'] for spec in group)
+    for patch in (pack/'patches').iterdir():
+        if patch.is_file() and str(patch.relative_to(pack)) not in active:
+            patch.unlink()
     run('lipo','-create',WORK/'launcher-arm64',WORK/'launcher-x86_64','-output',res/'payload/GameLauncher')
     add_release_player(res/'payload')
     shutil.copy2(ROOT/'ULTRAKILL.app/Contents/Resources/ULTRAKILL.icns',res/'Converter.icns')
