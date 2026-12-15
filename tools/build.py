@@ -97,9 +97,11 @@ def main():
         (user_data / name).mkdir(exist_ok=True)
     preferences = user_data / "Preferences" / "Prefs.json"
     if not preferences.exists():
-        preferences.write_text(json.dumps({"discordIntegration": False, "levelLeaderboards": True,
-                                          "fullscreen": False, "vSync": True, "frameRateLimit": 1,
-                                          "disabledComputeShaders": True}))
+        preferences.write_text(json.dumps({"discordIntegration": False, "levelLeaderboards": True}))
+    local = user_data / "Preferences" / "LocalPrefs.json"
+    if not local.exists():
+        local.write_text(json.dumps({"fullscreen": False, "vSync": True, "frameRateLimit": 1,
+                                     "disabledComputeShaders": True}))
     data_link = user_data / "ULTRAKILL_Data"
     if not data_link.exists():
         data_link.symlink_to(os.path.relpath(data, user_data))

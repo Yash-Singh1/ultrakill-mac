@@ -9,6 +9,50 @@ func fail(_ message: String) -> Never {
     }
     exit(1)
 }
+
+func displayArguments(_ local: [String:Any], userArgs: [String]) -> [String] {
+    let unity = UserDefaults.standard
+    let widthKey = "Screenmanager Resolution Width"
+    let heightKey = "Screenmanager Resolution Height"
+    let modeKey = "Screenmanager Fullscreen mode"
+    // Missing defaults are normal on first launch. Unity can persist zeroes
+    // after a fullscreen resize, even when the game's local settings are valid.
+    let brokenSize = [widthKey, heightKey].contains {
+        unity.object(forKey: $0) != nil && unity.integer(forKey: $0) <= 0
+    }
+    var args = [String]()
+    let flags = Set(userArgs.map { $0.lowercased() })
+    if flags.isDisjoint(with: ["-screen-width", "-screen-height",
+                               "-" + widthKey.lowercased(), "-" + heightKey.lowercased()]) {
+        if let width = local["resolutionWidth"] as? Int, let height = local["resolutionHeight"] as? Int,
+           width > 0, height > 0 {
+            args += ["-screen-width", String(width), "-screen-height", String(height)]
+        } else if brokenSize {
+            let width = unity.integer(forKey: widthKey + " Default")
+            let height = unity.integer(forKey: heightKey + " Default")
+            args += ["-screen-width", width > 0 ? String(width) : "1024",
+                     "-screen-height", height > 0 ? String(height) : "768"]
+        }
+    }
+    if flags.isDisjoint(with: ["-screen-fullscreen", "-window-mode", "-" + modeKey.lowercased()]) {
+        // FullScreenWindow lost the render size on ARM64. Prefer macOS
+        // MaximizedWindow there and when recovering a broken Intel profile.
+        #if arch(arm64)
+        let useMaximized = true
+        #else
+        let useMaximized = brokenSize
+        #endif
+        let fullscreen = local["fullscreen"] as? Bool
+        let restoreBorderless = fullscreen == nil && unity.integer(forKey: modeKey) == 1
+        if useMaximized && (fullscreen == true || restoreBorderless) {
+            args += ["-" + modeKey, "2"]
+        } else if let fullscreen = fullscreen {
+            args += ["-screen-fullscreen", fullscreen ? "1" : "0"]
+        }
+    }
+    return args
+}
+
 let fm = FileManager.default
 let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
 let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
@@ -68,10 +112,11 @@ do {
     arguments += [contents.appendingPathComponent("MacOS/UnityPlayer").path,"-force-metal"]
     let userArgs=Array(CommandLine.arguments.dropFirst())
     if !userArgs.contains("-logFile") { arguments += ["-logFile",logs.appendingPathComponent("Player.log").path] }
-    if let bytes=try? Data(contentsOf:profile.appendingPathComponent("Preferences/LocalPrefs.json")), let prefs=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any] {
-        if !userArgs.contains("-screen-width"),let width=prefs["resolutionWidth"] as? Int,let height=prefs["resolutionHeight"] as? Int,width>0,height>0 { arguments += ["-screen-width",String(width),"-screen-height",String(height)] }
-        if !userArgs.contains("-screen-fullscreen"),let fullscreen=prefs["fullscreen"] as? Bool { arguments += ["-screen-fullscreen",fullscreen ? "1":"0"] }
-    }
+    let localURL = profile.appendingPathComponent("Preferences/LocalPrefs.json")
+    let prefs = (try? Data(contentsOf: localURL)).flatMap {
+        try? JSONSerialization.jsonObject(with: $0) as? [String:Any]
+    } ?? [:]
+    arguments += displayArguments(prefs, userArgs: userArgs)
     arguments += userArgs
     chdir(profile.path)
     let log=open(logs.appendingPathComponent("launcher.log").path,O_CREAT|O_WRONLY|O_TRUNC,0o600)

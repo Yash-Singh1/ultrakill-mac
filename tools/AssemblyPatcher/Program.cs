@@ -309,6 +309,20 @@ groundIl.InsertBefore(assignmentStart, Instruction.Create(OpCodes.Ldarg_0));
 groundIl.InsertBefore(assignmentStart, Instruction.Create(OpCodes.Ldfld, capsuleField));
 groundIl.InsertBefore(assignmentStart, Instruction.Create(OpCodes.Brfalse, idCall.Next.Next));
 Console.WriteLine("Guarded optional GroundCheck capsule instance ID.");
+// InitGame reads LocalPrefs again after Unity processes the launch arguments.
+// Use its existing current-resolution fallback for any nonpositive dimension.
+var init = module.GetType("InitGame").Methods.Single(m => m.Name == "Awake");
+var resolutionFallback = init.Body.Instructions.Single(i => i.Operand is MethodReference r &&
+    r.DeclaringType.FullName == "UnityEngine.Screen" && r.Name == "get_currentResolution");
+var sizeChecks = init.Body.Instructions.Where(i => i.Operand == resolutionFallback).ToArray();
+if (sizeChecks.Length != 2 || sizeChecks.Any(i => i.OpCode != OpCodes.Beq_S || i.Previous.OpCode != OpCodes.Ldc_I4_M1))
+    throw new InvalidOperationException("Unexpected InitGame resolution checks.");
+foreach (var check in sizeChecks)
+{
+    check.Previous.OpCode = OpCodes.Ldc_I4_0;
+    check.OpCode = OpCodes.Ble_S;
+}
+
 // Optional scene selection for port verification. Normal launches keep the game's flow.
 var bootstrap = module.Types.Single(type => type.Name == "Bootstrap").Methods.Single(method => method.Name == "Start");
 var loadScene = module.Types.Single(type => type.Name == "SceneHelper").Methods.Single(method =>

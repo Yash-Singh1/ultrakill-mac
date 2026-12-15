@@ -7,12 +7,15 @@ import UnityPy
 
 PAYLOAD = Path(__file__).resolve().parent / 'payload'
 DISCARDED_INPUT_DIRECTORIES = {'Plugins'}
-DEFAULT_PREFS = {'discordIntegration':False, 'levelLeaderboards':True, 'fullscreen':False,
-                 'vSync':True, 'frameRateLimit':1, 'disabledComputeShaders':True}
+DEFAULT_PREFS = {
+    'Prefs.json': {'discordIntegration': False, 'levelLeaderboards': True},
+    'LocalPrefs.json': {'fullscreen': False, 'vSync': True, 'frameRateLimit': 1,
+                        'disabledComputeShaders': True},
+}
 
 def profile_preferences(source, import_settings):
     """Read only the game's preference files. Binds and LocalPrefs are separate from saves."""
-    result = {'Prefs.json': DEFAULT_PREFS.copy()}
+    result = {name: settings.copy() for name, settings in DEFAULT_PREFS.items()}
     if not import_settings:
         return result
     prefs = source/'Preferences'
@@ -44,9 +47,9 @@ def profile_preferences(source, import_settings):
         except (ValueError,RecursionError) as error:
             raise ValueError(f'Invalid Preferences/{name}. Fix the file or uncheck the settings import.') from error
         if name == 'Prefs.json':
-            content = {**DEFAULT_PREFS, **content, 'discordIntegration':False, 'disabledComputeShaders':True}
+            content = {**result[name], **content, 'discordIntegration': False}
         elif name == 'LocalPrefs.json':
-            content['disabledComputeShaders'] = True
+            content = {**result[name], **content, 'disabledComputeShaders':True}
         result[name] = content
     return result
 

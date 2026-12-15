@@ -12,27 +12,42 @@ class Boundaries(unittest.TestCase):
                 'Jump':[{'path':'<Keyboard>/j'}],
                 'Move':[{'isComposite':True,'path':'2DVector','parts':{'up':'<Keyboard>/w'}}]}}
             source={'Binds.json':binds,'Prefs.json':{'fieldOfView':110,'allVolume':0.4,'discordIntegration':True},
-                    'LocalPrefs.json':{'mouseSensitivity':18.5,'resolutionWidth':1920,'disabledComputeShaders':False},
+                    'LocalPrefs.json':{'mouseSensitivity':18.5,'resolutionWidth':1920,'fullscreen':True,'disabledComputeShaders':False},
                     'Playlists/slot1.json':{'_ids':[]},'Playlist.json':[]}
             for name,value in source.items():
                 (prefs/name).write_text(json.dumps(value),encoding='utf-8-sig')
             (prefs/'Playlists/slot2.json').touch()
             (prefs/'extra.json').write_text('unrelated')
-            self.assertEqual(w.profile_preferences(root,False),{'Prefs.json':w.DEFAULT_PREFS})
+            fresh=w.profile_preferences(root,False)
+            self.assertFalse(fresh['LocalPrefs.json']['fullscreen'])
+            self.assertNotIn('fullscreen',fresh['Prefs.json'])
             result=w.profile_preferences(root,True)
             self.assertEqual(set(result),set(source))
             self.assertEqual(result['Binds.json'],binds)
             self.assertEqual(result['LocalPrefs.json']['mouseSensitivity'],18.5)
+            self.assertTrue(result['LocalPrefs.json']['fullscreen'])
             self.assertEqual(result['Prefs.json']['fieldOfView'],110)
             self.assertNotIn('mouseSensitivity',result['Prefs.json'])
             self.assertTrue(result['LocalPrefs.json']['disabledComputeShaders'])
             self.assertFalse(result['Prefs.json']['discordIntegration'])
             self.assertEqual(json.loads((prefs/'LocalPrefs.json').read_bytes()),source['LocalPrefs.json'])
 
+    def test_import_partial_display_preferences(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = pathlib.Path(t)
+            prefs = root / 'Preferences'
+            prefs.mkdir()
+            (prefs / 'Prefs.json').write_text('{"fullscreen": true}')
+            (prefs / 'LocalPrefs.json').write_text('{"vSync": false, "frameRateLimit": 4}')
+            local = w.profile_preferences(root, True)['LocalPrefs.json']
+            self.assertEqual(local, {'fullscreen': False, 'disabledComputeShaders': True,
+                                     'vSync': False, 'frameRateLimit': 4})
+            self.assertTrue(w.profile_preferences(root, False)['LocalPrefs.json']['vSync'])
+
     def test_settings_missing_invalid_and_symlink(self):
         with tempfile.TemporaryDirectory() as t:
             root=pathlib.Path(t)
-            self.assertEqual(w.profile_preferences(root,True),{'Prefs.json':w.DEFAULT_PREFS})
+            self.assertEqual(w.profile_preferences(root,True),w.DEFAULT_PREFS)
             prefs=root/'Preferences';prefs.mkdir()
             binds=prefs/'Binds.json'
             for raw in ('{','null','{"modifiedActions":{"Jump":42}}'):
@@ -41,7 +56,7 @@ class Boundaries(unittest.TestCase):
             binds.unlink()
             binds.symlink_to(root/'outside')
             with self.assertRaisesRegex(ValueError,'Binds.json'):w.profile_preferences(root,True)
-            self.assertEqual(w.profile_preferences(root,False),{'Prefs.json':w.DEFAULT_PREFS})
+            self.assertEqual(w.profile_preferences(root,False),w.DEFAULT_PREFS)
             binds.unlink()
             (prefs/'Playlists').symlink_to(root)
             with self.assertRaisesRegex(ValueError,'linked'):w.profile_preferences(root,True)

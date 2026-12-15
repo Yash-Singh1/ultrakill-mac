@@ -112,6 +112,80 @@ exit 42
                         subprocess.run([launcher], env={**os.environ, **env}, check=True, timeout=10)
                     self.assertEqual((profile / 'fps-state').read_text(), expected)
 
+    def test_display_restore_with_stub_player(self):
+        contents = self.app / 'Contents'
+        seed = contents / 'Resources/ProfileSeed/Preferences'
+        seed.mkdir(parents=True)
+        (seed / 'LocalPrefs.json').write_text('{"fullscreen":false}')
+        launcher = contents / 'MacOS/ULTRAKILL'
+        subprocess.run(['swiftc', HERE / 'GameLauncher.swift', '-o', launcher], check=True)
+        (contents / 'MacOS/UnityPlayer').write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$@" > player-args\n')
+        profile = self.base / 'profile'
+        prefs = profile / 'Preferences/LocalPrefs.json'
+        env = dict(os.environ, ULTRAKILL_MAC_TEST_MUTE='1',
+                   ULTRAKILL_MAC_DATA_PATH=str(profile / 'ULTRAKILL_Data'))
+        # make_app generates a unique bundle ID for each temporary fixture.
+        domain = plistlib.loads((contents / 'Info.plist').read_bytes())['CFBundleIdentifier']
+        self.addCleanup(subprocess.run, ['defaults', 'delete', domain], stderr=subprocess.DEVNULL)
+        mode = 'Screenmanager Fullscreen mode'
+        width, height = 'Screenmanager Resolution Width', 'Screenmanager Resolution Height'
+        maximized = ['-' + mode, '2']
+        windowed = ['-screen-fullscreen', '0']
+        saved = ['-screen-width', '1920', '-screen-height', '1200']
+        arm = os.uname().machine == 'arm64'
+
+        def check(expected, *options):
+            before = prefs.read_bytes() if prefs.exists() else None
+            subprocess.run([launcher, *options], check=True, timeout=10, env=env)
+            args = (profile / 'player-args').read_text().splitlines()
+            self.assertEqual(args, ['-force-metal', '-logFile', str(profile / 'Logs/Player.log'),
+                                    *expected, *options])
+            if before is not None:
+                self.assertEqual(prefs.read_bytes(), before)
+
+        def cache(key, value):
+            subprocess.run(['defaults', 'write', domain, key, '-int', str(value)], check=True)
+
+        check(windowed)
+        prefs.write_text('{"fullscreen":true}')
+        check(maximized if arm else ['-screen-fullscreen', '1'])
+        cache(mode, 1)
+        prefs.write_text('{"fullscreen":false}')
+        check(windowed)
+        prefs.write_text('{"resolutionWidth":1920,"resolutionHeight":1200,"fullscreen":true}')
+        check(saved + (maximized if arm else ['-screen-fullscreen', '1']))
+        check(saved, '-screen-fullscreen', '0')
+        check(saved, '-screen-fullscreen', '1')
+        check(saved, '-window-mode', 'borderless')
+        check(saved, '-' + mode, '3')
+        check([], '-screen-height', '900', '-screen-fullscreen', '0')
+        check([], '-screen-width', '1440', '-screen-height', '900', '-' + mode, '1')
+
+        # Older profiles may have no local fullscreen key or no local file.
+        prefs.unlink()
+        check(maximized if arm else [])
+        self.assertFalse(prefs.exists())
+        cache(mode, 2)
+        check([])
+        cache(mode, 3)
+        check([])
+        cache(mode, 1)
+        cache(width, 0)
+        cache(height, 0)
+        check(['-screen-width', '1024', '-screen-height', '768'] + maximized)
+        cache(width + ' Default', 1280)
+        cache(height + ' Default', 800)
+        check(['-screen-width', '1280', '-screen-height', '800'] + maximized)
+        prefs.write_text('{"resolutionWidth":1920,"resolutionHeight":1200}')
+        check(saved + maximized)
+        check(maximized, '-screen-width', '1440')
+        prefs.write_text('{"resolutionWidth":1920,"resolutionHeight":0,"fullscreen":false}')
+        check(['-screen-width', '1280', '-screen-height', '800'] + windowed)
+        for key, value in [(mode, 1), (width, 0), (height, 0)]:
+            self.assertEqual(subprocess.check_output(['defaults', 'read', domain, key],
+                                                     text=True).strip(), str(value))
+
     def test_find_installed_copy_without_installing_tool(self):
         game = self.windows.parent
         assembly = game / 'ULTRAKILL_Data/Managed/Assembly-CSharp.dll'
