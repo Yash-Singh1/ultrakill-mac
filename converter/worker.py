@@ -9,7 +9,7 @@ PAYLOAD = Path(__file__).resolve().parent / 'payload'
 DISCARDED_INPUT_DIRECTORIES = {'Plugins'}
 DEFAULT_PREFS = {
     'Prefs.json': {'discordIntegration': False, 'levelLeaderboards': True},
-    'LocalPrefs.json': {'fullscreen': False, 'vSync': True, 'frameRateLimit': 1,
+    'LocalPrefs.json': {'fullscreen': True, 'vSync': True, 'frameRateLimit': 1,
                         'disabledComputeShaders': True},
 }
 

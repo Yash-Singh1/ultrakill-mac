@@ -12,20 +12,20 @@ class Boundaries(unittest.TestCase):
                 'Jump':[{'path':'<Keyboard>/j'}],
                 'Move':[{'isComposite':True,'path':'2DVector','parts':{'up':'<Keyboard>/w'}}]}}
             source={'Binds.json':binds,'Prefs.json':{'fieldOfView':110,'allVolume':0.4,'discordIntegration':True},
-                    'LocalPrefs.json':{'mouseSensitivity':18.5,'resolutionWidth':1920,'fullscreen':True,'disabledComputeShaders':False},
+                    'LocalPrefs.json':{'mouseSensitivity':18.5,'resolutionWidth':1920,'fullscreen':False,'disabledComputeShaders':False},
                     'Playlists/slot1.json':{'_ids':[]},'Playlist.json':[]}
             for name,value in source.items():
                 (prefs/name).write_text(json.dumps(value),encoding='utf-8-sig')
             (prefs/'Playlists/slot2.json').touch()
             (prefs/'extra.json').write_text('unrelated')
             fresh=w.profile_preferences(root,False)
-            self.assertFalse(fresh['LocalPrefs.json']['fullscreen'])
+            self.assertTrue(fresh['LocalPrefs.json']['fullscreen'])
             self.assertNotIn('fullscreen',fresh['Prefs.json'])
             result=w.profile_preferences(root,True)
             self.assertEqual(set(result),set(source))
             self.assertEqual(result['Binds.json'],binds)
             self.assertEqual(result['LocalPrefs.json']['mouseSensitivity'],18.5)
-            self.assertTrue(result['LocalPrefs.json']['fullscreen'])
+            self.assertFalse(result['LocalPrefs.json']['fullscreen'])
             self.assertEqual(result['Prefs.json']['fieldOfView'],110)
             self.assertNotIn('mouseSensitivity',result['Prefs.json'])
             self.assertTrue(result['LocalPrefs.json']['disabledComputeShaders'])
@@ -37,10 +37,10 @@ class Boundaries(unittest.TestCase):
             root = pathlib.Path(t)
             prefs = root / 'Preferences'
             prefs.mkdir()
-            (prefs / 'Prefs.json').write_text('{"fullscreen": true}')
+            (prefs / 'Prefs.json').write_text('{"fullscreen": false}')
             (prefs / 'LocalPrefs.json').write_text('{"vSync": false, "frameRateLimit": 4}')
             local = w.profile_preferences(root, True)['LocalPrefs.json']
-            self.assertEqual(local, {'fullscreen': False, 'disabledComputeShaders': True,
+            self.assertEqual(local, {'fullscreen': True, 'disabledComputeShaders': True,
                                      'vSync': False, 'frameRateLimit': 4})
             self.assertTrue(w.profile_preferences(root, False)['LocalPrefs.json']['vSync'])
 

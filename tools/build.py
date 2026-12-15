@@ -100,7 +100,7 @@ def main():
         preferences.write_text(json.dumps({"discordIntegration": False, "levelLeaderboards": True}))
     local = user_data / "Preferences" / "LocalPrefs.json"
     if not local.exists():
-        local.write_text(json.dumps({"fullscreen": False, "vSync": True, "frameRateLimit": 1,
+        local.write_text(json.dumps({"fullscreen": True, "vSync": True, "frameRateLimit": 1,
                                      "disabledComputeShaders": True}))
     data_link = user_data / "ULTRAKILL_Data"
     if not data_link.exists():

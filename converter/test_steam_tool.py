@@ -116,7 +116,7 @@ exit 42
         contents = self.app / 'Contents'
         seed = contents / 'Resources/ProfileSeed/Preferences'
         seed.mkdir(parents=True)
-        (seed / 'LocalPrefs.json').write_text('{"fullscreen":false}')
+        (seed / 'LocalPrefs.json').write_text('{"fullscreen":true}')
         launcher = contents / 'MacOS/ULTRAKILL'
         subprocess.run(['swiftc', HERE / 'GameLauncher.swift', '-o', launcher], check=True)
         (contents / 'MacOS/UnityPlayer').write_text(
@@ -147,9 +147,8 @@ exit 42
         def cache(key, value):
             subprocess.run(['defaults', 'write', domain, key, '-int', str(value)], check=True)
 
-        check(windowed)
-        prefs.write_text('{"fullscreen":true}')
         check(maximized if arm else ['-screen-fullscreen', '1'])
+        check([], '-screen-fullscreen', '0')
         cache(mode, 1)
         prefs.write_text('{"fullscreen":false}')
         check(windowed)
