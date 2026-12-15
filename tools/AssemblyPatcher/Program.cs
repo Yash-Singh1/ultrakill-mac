@@ -334,6 +334,23 @@ module.AssemblyReferences.Add(probeAssembly);
 var installProbe = new MethodReference("Install", module.TypeSystem.Void,
     new TypeReference("ULTRAKILL.MacPort", "Probe", module, probeAssembly)) { HasThis = false };
 bootIl.InsertBefore(start, Instruction.Create(OpCodes.Call, installProbe));
+
+// Only the save root and the shared preferences stream belong to Steam.
+// Leave PrefsPath itself local for LocalPrefs.json, bindings and playlists.
+void RouteSteamFile(string type, string method, string name, string helper)
+{
+    var target = module.GetType(type).Methods.Single(m => m.Name == method);
+    var combine = target.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == name).Next;
+    if (combine.Operand is not MethodReference call || call.DeclaringType.FullName != "System.IO.Path" ||
+        call.Name != "Combine" || call.Parameters.Count != 2)
+        throw new InvalidOperationException("Unexpected path construction for " + name);
+    var route = new MethodReference(helper, module.TypeSystem.String,
+        new TypeReference("ULTRAKILL.MacPort", "PortPaths", module, probeAssembly));
+    route.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+    target.Body.GetILProcessor().InsertAfter(combine, Instruction.Create(OpCodes.Call, route));
+}
+RouteSteamFile("GameProgressSaver", "get_BaseSavePath", "Saves", "Saves");
+RouteSteamFile("PrefsManager", "Initialize", "Prefs.json", "Preferences");
 // Reuse the cached wall contact for concave colliders. Unity's ClosestPoint rejects them.
 var slide = module.Types.Single(type => type.Name == "NewMovement").Methods.Single(method => method.Name == "CreateSlideScrape");
 var slideQuery = slide.Body.Instructions.SingleOrDefault(instruction => instruction.Operand is MethodReference mr && mr.DeclaringType.FullName == "UnityEngine.Collider" && mr.Name == "ClosestPoint");

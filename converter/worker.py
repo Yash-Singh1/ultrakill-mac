@@ -220,6 +220,9 @@ def convert(source, output, import_saves=False, payload=PAYLOAD, *, steam_instal
         previous, old_config = installed_profile(output, reconvert_profile)
     elif output.exists() or output.is_symlink():
         raise ValueError('The output already exists. Choose a new output folder or app name.')
+    # Managed apps use the current Steam files directly, including later downloads.
+    if steam_install:
+        import_saves = False
     preferences = profile_preferences(source, import_settings)
     emit(1, 'Recognizing the Windows build')
     profile = validate(source, payload)
@@ -310,7 +313,7 @@ def convert(source, output, import_saves=False, payload=PAYLOAD, *, steam_instal
         profile_id = reconvert_profile or str(uuid.uuid4())
         if reconvert_profile:
             import_saves = old_config.get('imported_windows_saves', False)
-        config = {'profile_id':profile_id, 'source':str(source), 'build':profile['name'], 'imported_windows_saves':import_saves, 'show_fps':show_fps}
+        config = {'profile_id':profile_id, 'source':str(source), 'build':profile['name'], 'imported_windows_saves':import_saves, 'show_fps':show_fps, 'steam_install':steam_install}
         (contents/'Resources/converter-profile.json').write_text(json.dumps(config,indent=2)+'\n')
         seed = contents/'Resources/ProfileSeed'
         if reconvert_profile:

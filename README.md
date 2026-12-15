@@ -16,13 +16,13 @@ The verified patch pack supports the original Windows build used during developm
 
 New profiles start fullscreen by default. The launcher respects saved and imported windowed settings. On Apple silicon, it uses native macOS fullscreen to avoid a Unity resize bug that can leave the screen black. If Unity saved a zero width or height, the launcher uses the game's saved resolution or a positive default. Explicit display options take precedence in the launcher. These checks leave your preference files alone.
 
-**Show FPS counter on launch** starts unchecked for both Steam and standalone conversions. Press **F7** in the game to show or hide the counter for the current session. The next launch uses the setting you chose during conversion. For an existing Steam installation, quit the game, choose the setting and click **Reconvert**.
+**Show FPS counter on launch** starts unchecked for both Steam and standalone conversions. Press **F7** in the game to show or hide the counter for the current session. Set the environment variable `ULTRAKILL_MAC_SHOW_FPS` to `1` to show the counter at launch or `0` to hide it. Any other value or no override uses the converter setting. For an existing Steam installation, quit the game, choose the setting and click **Reconvert**.
 
 **Enable Unity development mode** also starts unchecked. Leave it off for Unity's release player. Check it for the development watermark, automatic error display, and additional profiling data. The FPS counter and player log still work in release builds. ULTRAKILL's own console can still list errors.
 
 In **Standalone app**, **Import settings and input bindings** is independent of save import. Select either option or both. The converter reads the game's `Preferences` folder for keyboard and controller bindings, sensitivity, audio, graphics, and playlist settings. It keeps Discord integration and unsupported compute effects off. Empty or missing files use defaults. If a selected file contains invalid JSON, the converter names it so you can fix it or skip the import. It leaves the source files alone.
 
-The optional save import copies Windows saves into a new Mac profile. Each output uses `~/Library/Application Support/ULTRAKILL Mac/<profile ID>/`. Moving an app preserves its profile. Each new standalone conversion creates a separate profile and requires an unused output path.
+The standalone app's optional save import copies Windows saves into a new Mac profile. Each output uses `~/Library/Application Support/ULTRAKILL Mac/<profile ID>/`. Moving an app preserves its profile. Each new standalone conversion creates a separate profile and requires an unused output path.
 
 The packaged converter includes its native workers and runtime dependencies and works offline. It does not launch the game. Converter logs go to `~/Library/Logs/ULTRAKILL Converter/`; game logs and frame diagnostics go into the output's profile. The prebuilt converter and its generated payload are excluded from this repository.
 
@@ -34,11 +34,13 @@ The packaged converter includes its native workers and runtime dependencies and 
 
 Opening the converter leaves Steam unchanged. **Set Up Steam** builds `ULTRAKILL.app` beside `ULTRAKILL.exe` in the game's Steam library. The temporary build stays on that volume too. The launcher follows Steam's install path if you move the game and its Mac app to another library. Only **Standalone app** asks for an output folder.
 
-If an earlier converter set up the game in Application Support, quit the game and choose **Move to Steam Library**. This moves the linked app and retains its profile ID. Saves and preferences stay in `~/Library/Application Support/ULTRAKILL Mac/<profile ID>/`. The converter leaves manually linked apps in place.
+Keep the Windows game installed. Steam-managed apps read and write `Saves/` and `Preferences/Prefs.json` in the Steam game folder. These are the paths Steam Auto-Cloud scans. Display settings, input bindings and logs stay in `~/Library/Application Support/ULTRAKILL Mac/<profile ID>/`. A full Steam Cloud sync between machines remains unverified.
 
-Steam launches the converted app with its own Mac profile. Keep the Windows game installed in Steam. Steam updates that copy separately. If you already converted the game or moved the app, choose **ULTRAKILL Converter > Manage Steam Tool** from the menu bar and select the app to link it without converting again. The launcher forwards the overlay renderer when Steam supplies it. Steam Cloud sync for the Mac profile and the visible overlay are unverified.
+After a game or converter update, let Steam finish downloading and quit ULTRAKILL. If an older converter put the app in Application Support, choose **Move to Steam Library** first. Select **Steam** and click **Reconvert**. The converter verifies the Windows files before replacing the app and keeps the profile ID. Unsupported updates leave the current app in place.
 
-After a game or converter update, let Steam finish downloading and quit ULTRAKILL. Open the converter, select **Steam**, and click **Reconvert**. The converter checks the Windows files, builds and verifies a replacement, then swaps it into the Steam library. It keeps your Mac saves, settings, and original save import. If the new build is unsupported, the current app stays in place. Retry with a converter that supports the update. **Reconvert** applies only to the app managed by Steam setup. Manually linked apps stay untouched.
+On the first launch after upgrading, the launcher copies missing Mac save slots and shared preferences into the Steam game folder. It keeps the original Mac files. If both copies of a slot or shared settings differ, you can use Steam's copy or cancel. To play both versions of a slot, cancel, copy the Mac slot folder to an unused slot number in Steam's `Saves/` folder, then relaunch and choose **Use Steam Copy**. Later launches respect changes and deletions in the Steam folder.
+
+**Manage Steam Tool** can also link an existing standalone app. Linking preserves its private profile. The launcher forwards the overlay renderer when Steam supplies it. The visible overlay remains unverified.
 
 To remove the tool, clear the forced compatibility setting for ULTRAKILL, choose **Manage Steam tool > Remove tool** in the converter, then restart Steam. This keeps the app and saves. Steam loads the tool from `~/Library/Application Support/Steam/compatibilitytools.d/ultrakill_native/`. Check `last-error.log` there if the launcher fails.
 

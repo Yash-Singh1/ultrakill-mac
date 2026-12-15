@@ -48,6 +48,9 @@ def runtime_fingerprint():
 
 def template():
     src=ROOT/'ULTRAKILL.app';dst=OUT/'template.app'
+    for arch in ['arm64','x86_64']:
+        run('swiftc','-O','-target',f'{arch}-apple-macos11.0',ROOT/'converter/GameLauncher.swift','-o',WORK/f'launcher-{arch}')
+    run('lipo','-create',WORK/'launcher-arm64',WORK/'launcher-x86_64','-output',OUT/'GameLauncher')
     if dst.exists():return
     (dst/'Contents').mkdir(parents=True)
     for name in ['Frameworks','MacOS','MonoBleedingEdge']:clone(src/'Contents'/name,dst/'Contents'/name)
@@ -56,9 +59,6 @@ def template():
     for name in ['Info.plist','PkgInfo']:shutil.copy2(src/'Contents'/name,dst/'Contents'/name)
     shutil.copy2(src/'Contents/Resources/Data/Resources/unity default resources',OUT/'unity default resources')
     shutil.copytree(ROOT/'runtime/mac-bcl',OUT/'bcl',symlinks=True)
-    for arch in ['arm64','x86_64']:
-        run('swiftc','-O','-target',f'{arch}-apple-macos11.0',ROOT/'converter/GameLauncher.swift','-o',WORK/f'launcher-{arch}')
-    run('lipo','-create',WORK/'launcher-arm64',WORK/'launcher-x86_64','-output',OUT/'GameLauncher')
 
 
 def profile(source,label):

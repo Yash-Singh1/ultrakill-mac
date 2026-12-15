@@ -63,7 +63,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     var usingSteam:Bool {mode.selectedSegment == 0}
     var steamSource=""
-    var scanning=false, hasSteamSaves=false, setupComplete=false
+    var scanning=false, setupComplete=false
     var linkedApp=""
     let manageItem=NSMenuItem(title:"Manage Steam Tool…",action:#selector(steamSetup),keyEquivalent:"")
     var sourcePath:String {usingSteam ? steamSource : sourceField.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)}
@@ -250,9 +250,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         workerQueue.async {
             let installed=clients.contains(where:Converter.hasNotProtonInstalled)
             let path=(try? self.runSteam(["find-game"])) ?? ""
-            let saves=path.isEmpty ? [] : ((try? FileManager.default.contentsOfDirectory(atPath:path+"/Saves")) ?? [])
             DispatchQueue.main.async {
-                self.hasSteamSaves=saves.contains{!$0.hasPrefix(".")}
                 self.hasNotProton=installed
                 self.scanning=false
                 self.steamSource=path
@@ -269,15 +267,13 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
         requirements.isHidden = !usingSteam || scanning
         logURL=nil;resultURL=nil
         status.stringValue="";detail.stringValue=""
-        saves.isHidden=false
+        saves.isHidden=usingSteam
         convertButton.isEnabled = !scanning
         setupComplete=false
         managedProfile=nil
         if usingSteam {
             linkedApp=scanning ? "" : ((try? runSteam(["status"])) ?? "")
-            let existing=managedApp.map{FileManager.default.fileExists(atPath:$0.path)} ?? false
-            saves.isHidden=scanning || !readyForSteam || !hasSteamSaves || existing || needsMigration
-            summary.stringValue="Play the Mac version from your Steam library with NotProton."
+            summary.stringValue="Play through Steam with NotProton. The Mac app uses the saves in your Steam game folder."
             notProtonRow.update(hasNotProton,success:"NotProton is installed in your Steam client.",missing:"NotProton is missing from your Steam client.")
             gameRow.update(!steamSource.isEmpty,success:"Found ULTRAKILL in your Steam library.",missing:"Couldn’t find ULTRAKILL in your Steam library.")
             convertButton.title="Set Up Steam"
@@ -510,7 +506,7 @@ final class Converter: NSObject, NSApplicationDelegate, NSWindowDelegate {
             setupComplete=true
             managedProfile=try? runSteam(["managed-profile",app.path])
             status.stringValue=reconverting ? "ULTRAKILL.app updated in your Steam library." : "Steam compatibility tool installed."
-            detail.stringValue=reconverting ? "Your Mac saves and settings are unchanged. You can launch the game from Steam." : steamInstructions
+            detail.stringValue=reconverting ? "Launch from Steam to migrate your Mac progress. The original Mac profile stays on disk." : steamInstructions
             convertButton.title="Done"
         } catch {
             setupComplete=false

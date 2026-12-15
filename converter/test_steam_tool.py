@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 APP_ID = '1229490'
@@ -98,19 +99,24 @@ exit 42
             '#!/bin/sh\nprintf "%s" "$ULTRAKILL_MAC_SHOW_FPS" > fps-state\n')
         profile = self.base / 'profile'
         self.manage('install', self.app)
-        for steam in (False, True):
-            for option in ({}, {'show_fps': True}, {'show_fps': False}):
-                with self.subTest(steam=steam, option=option):
+        with patch.dict(os.environ):
+            os.environ.pop('ULTRAKILL_MAC_SHOW_FPS', None)
+            for steam in (False, True):
+                for option in ({}, {'show_fps': True}, {'show_fps': False}):
                     config.write_text(json.dumps({**original, **option}))
-                    expected = '1' if option.get('show_fps') else '0'
-                    env = dict(ULTRAKILL_MAC_TEST_MUTE='1',
-                               ULTRAKILL_MAC_DATA_PATH=str(profile / 'ULTRAKILL_Data'),
-                               ULTRAKILL_MAC_SHOW_FPS='0' if expected == '1' else '1')
-                    if steam:
-                        self.invoke('waitforexitandrun', str(self.windows), SteamAppId=APP_ID, **env)
-                    else:
-                        subprocess.run([launcher], env={**os.environ, **env}, check=True, timeout=10)
-                    self.assertEqual((profile / 'fps-state').read_text(), expected)
+                    default = '1' if option.get('show_fps') else '0'
+                    for value in (None, '0', '1', '', 'true', '01'):
+                        with self.subTest(steam=steam, option=option, value=value):
+                            env = dict(ULTRAKILL_MAC_TEST_MUTE='1',
+                                       ULTRAKILL_MAC_DATA_PATH=str(profile / 'ULTRAKILL_Data'))
+                            if value is not None:
+                                env['ULTRAKILL_MAC_SHOW_FPS'] = value
+                            if steam:
+                                self.invoke('waitforexitandrun', str(self.windows), SteamAppId=APP_ID, **env)
+                            else:
+                                subprocess.run([launcher], env={**os.environ, **env}, check=True, timeout=10)
+                            expected = value if value in ('0', '1') else default
+                            self.assertEqual((profile / 'fps-state').read_text(), expected)
 
     def test_display_restore_with_stub_player(self):
         contents = self.app / 'Contents'
